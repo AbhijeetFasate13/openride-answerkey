@@ -142,3 +142,74 @@ Recorded per protocol rule 7 (never hide recovery).
 - **Residual risk:** a remote-only Actions failure mode (e.g., runner image quirks)
   cannot be ruled out from here. Stated explicitly in VALIDATION_REPORT.
 
+
+## F-010-01 — Adding Flyway silently breaks Guide 000's DB-less test contexts
+
+- **Guide section/step:** §4 task 1 ("Flyway wired to Testcontainers PostgreSQL").
+- **What was expected:** migration runs where a DB exists; earlier tests keep passing.
+- **Actually happened:** `ReadinessDegradedTest` (dead-URL context) now explodes during
+  startup: `Error creating bean with name 'flywayInitializer' … Unable to obtain
+  connection from database … Connection to localhost:1 refused`. Surefire 2 errors,
+  build halts before failsafe.
+- **Classification:** Missing instruction / guide gap — task 1 never warns that
+  enabling Flyway changes startup semantics for every context, including the
+  deliberately-broken ones from guide 000.
+- **Root cause:** Boot auto-runs Flyway on any DataSource-bearing context.
+- **Minimal correction:** `spring.flyway.enabled=false` in the two DB-less test
+  classes (degraded + graceful-shutdown) which exist only to prove readiness
+  degradation, not migrations.
+- **Why it works:** those contexts assert HTTP behavior with an unreachable DB;
+  running migrations there is meaningless by construction.
+- **Should the guide have anticipated this?** Yes — it authored those tests one guide
+  earlier and then changed global startup behavior without a compatibility note.
+- **Verification:** rerun → surefire green again; CITEXT observation deferred to
+  failsafe stage (build previously aborted before it).
+## F-010-02 — Contracted CITEXT column type fails without extension setup
+
+- **Guide section/step:** §3 Schema contract (`email CITEXT UNIQUE NOT NULL`) applied
+  in task 1's V1 migration.
+- **What was expected:** migration creates the contracted schema.
+- **Actually happened:** `FlywayMigrateException: Script V1__init.sql failed …
+  SQL State 42704 · ERROR: type "citext" does not exist` (HealthEndpointIT context).
+- **Classification:** Guide error (missing instruction) — the schema contract mandates
+  an extension-dependent type but no step ever says `CREATE EXTENSION citext`, nor
+  warns that the role running migrations needs privileges for it.
+- **Root cause:** citext ships as an untrusted contrib extension on vanilla PG16.
+- **Minimal correction:** `CREATE EXTENSION IF NOT EXISTS citext;` as the first
+  statement of V1.
+- **Why it works:** registers the type before first use; IF NOT EXISTS keeps it
+  idempotent across fresh and existing databases.
+- **Should the guide have anticipated this?** Absolutely — it chose the type.
+- **Would a competent developer solve it independently?** Yes (error names the missing
+  type; docs point to the extension), but it still derails task 1's green-check.
+- **Verification:** full suite green post-fix.
+## F-010-03 — TC-container restart remaps host port; my lifecycle test can never recover
+
+- **Guide section/step:** §4 task 7 (test authoring; guide prescribes neither design
+  nor mechanism — my choice).
+- **What was expected:** stop Testcontainers Postgres → readyz 503 → start() → 200.
+- **Actually happened:** restart poll timed out (503 for 20s). Cause:
+  `GenericContainer.start()` after `stop()` creates a NEW container with a NEW
+  randomly-mapped host port; `@DynamicPropertySource` had frozen the OLD JDBC URL,
+  so the pool now targets a dead port permanently.
+- **Classification:** Implementation mistake (my test architecture), zero guide fault.
+- **Minimal correction:** IT asserts degrade-on-stop (port-independent); recovery-
+  after-return remains covered end-to-end by `scripts/verify-stage0.sh` drill #1
+  where compose binds a STABLE port 5432 — cross-referenced in report/journal.
+- **Why:** honest division of evidence rather than a flaky fixed-port hack.
+- **Verification:** failsafe green; stage-0 runner still ALL PASS.
+## F-010-04 — Millisecond truncation in cursor token empties keyset pages (subtle!)
+
+- **Guide section/step:** §4 task 5 (cursor pagination) — mechanism unspecified, my
+  implementation choice.
+- **What was expected:** keyset walk covers 1000 rows, no dups/gaps.
+- **Actually happened:** page 2 returned zero rows → `nextCursor` null → gate failed.
+  Root cause: token stored `Instant.toEpochMilli()`; PG `TIMESTAMPTZ` keeps
+  microseconds. Rounding the sort key DOWN makes `(requested_at,id) < (t_millis,id)`
+  exclude every row whose `requested_at` equals `t_micros` (> t_millis) — which, under
+  a bulk-seeded dataset sharing one timestamp, is ALL remaining rows.
+- **Classification:** Implementation mistake (mine), and precisely the class of bug
+  the guide's forcing problem warned about ("what makes a stable sort key?").
+- **Minimal correction:** serialize the token timestamp as ISO-8601 string
+  (`Instant.toString()`, nanos preserved) instead of epoch millis.
+- **Verification:** PaginationIT walk green across all 1000 rows.

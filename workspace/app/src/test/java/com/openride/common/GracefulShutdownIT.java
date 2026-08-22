@@ -1,4 +1,4 @@
-package com.openride.app;
+package com.openride.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import com.openride.AppApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,7 +20,8 @@ class GracefulShutdownIT {
     "spring.datasource.url=jdbc:postgresql://localhost:1/openride",
     "spring.datasource.username=openride",
     "spring.datasource.password=openride",
-    "spring.datasource.hikari.connection-timeout=500"
+    "spring.datasource.hikari.connection-timeout=500",
+    "spring.flyway.enabled=false"
   };
 
   @Test

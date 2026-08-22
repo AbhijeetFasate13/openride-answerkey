@@ -1,4 +1,4 @@
-package com.openride.app;
+package com.openride.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -16,7 +16,8 @@ import org.springframework.test.context.TestPropertySource;
       "spring.datasource.url=jdbc:postgresql://localhost:1/openride",
       "spring.datasource.username=openride",
       "spring.datasource.password=openride",
-      "spring.datasource.hikari.connection-timeout=500"
+      "spring.datasource.hikari.connection-timeout=500",
+      "spring.flyway.enabled=false"
     })
 @TestPropertySource(properties = "spring.datasource.hikari.initialization-fail-timeout=-1")
 class ReadinessDegradedTest {

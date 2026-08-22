@@ -1,6 +1,6 @@
-package com.openride.app.api;
+package com.openride.common.web;
 
-import com.openride.app.readiness.DatabaseReadiness;
+import com.openride.common.readiness.DatabaseReadiness;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

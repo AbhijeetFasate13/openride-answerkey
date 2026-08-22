@@ -1,4 +1,4 @@
-package com.openride.app.readiness;
+package com.openride.common.readiness;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;

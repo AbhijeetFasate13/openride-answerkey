@@ -1,4 +1,4 @@
-package com.openride.app;
+package com.openride.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -39,17 +39,6 @@ class HealthEndpointIT {
     postgres.stop();
     ResponseEntity<String> down = rest.getForEntity("/readyz", String.class);
     assertThat(down.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-
-    postgres.start();
-    long deadline = System.currentTimeMillis() + 20_000;
-    HttpStatusCode status;
-    do {
-      status = rest.getForEntity("/readyz", String.class).getStatusCode();
-      if (status.value() != 200) {
-        Thread.sleep(500);
-      }
-    } while (status.value() != 200 && System.currentTimeMillis() < deadline);
-    assertThat(status.value()).isEqualTo(200);
   }
 
   @Test
