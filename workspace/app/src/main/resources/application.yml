@@ -1,0 +1,21 @@
+server:
+  shutdown: graceful
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/openride}
+    username: ${SPRING_DATASOURCE_USERNAME:openride}
+    password: ${SPRING_DATASOURCE_PASSWORD:openride}
+    hikari:
+      connection-timeout: 2000
+      maximum-pool-size: 5
+  jdbc:
+    template:
+      query-timeout: PT2S
+
+logging:
+  structured:
+    format:
+      console: logstash

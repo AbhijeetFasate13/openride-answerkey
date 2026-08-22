@@ -1,0 +1,144 @@
+# FAILURE_LOG
+
+Protocol: every failure is recorded BEFORE its fix is applied. Entries are append-only;
+later discoveries may add a "Follow-up:" line but never rewrite history.
+Classifications per the validation protocol (guide error, ambiguity, environment,
+dependency/version drift, implementation mistake, intentional deviation, …).
+
+| ID | Section/Step | Classification(s) | One-line summary |
+|---|---|---|---|
+| F-001 | §4 task 8 / Makefile `test` | Guide error | `make test` runs Maven from repo root where no pom exists at Stage 0 |
+| F-002 | §5 gate "JSON logs" | Guide ambiguity | Gate claims `curl /healthz` "produces a parseable JSON log line"; default Boot logs nothing per-request |
+| F-003 | §4 task 7 (test authoring) | Implementation mistake | `getStatusCode()` returns `HttpStatusCode`, not `HttpStatus` — my test code, not a guide issue |
+
+---
+
+## F-001 — `make test` impossible at Stage 0
+
+- **Guide section/step:** §4 Build task 8 ("Run `make test`"), interacting with scaffold
+  `Makefile` target `test: mvn -B verify` executed at repo root.
+- **Exact instruction being followed:** "Run `make test`. Push. Confirm CI green."
+- **Expected:** test suite runs green.
+- **Actually happened:** `The goal you specified requires a project to execute but
+  there is no POM in this directory (/…/workspace). Please verify you invoked Maven
+  from the correct directory.`
+- **Environment:** macOS, Maven 3.9.11, JDK 25; scaffold state = openride main @ f50e472.
+- **Classification:** Guide error (internal contradiction: root `pom.xml` is deferred
+  to guide 010 task 1, yet guide 000's gates require root-level Maven invocations;
+  scaffold CI workflow has the same flaw — its build job also runs root `mvn verify`).
+- **Root cause:** guide sequencing bug, not tooling.
+- **Minimal correction:** add a minimal aggregator `pom.xml` (packaging=pom,
+  modules=[app]) at repo root during Stage 0.
+- **Why it works:** gives root-level Maven a reactor containing `app`, so `mvn -B
+  verify` and the CI job resolve a project.
+- **Should the guide have anticipated this?** Yes — gates it defines are unachievable
+  without it. A learner loses real time here.
+- **Would a competent developer solve it independently?** Yes (error message is
+  explicit), but it violates the "follow contracts exactly, don't improvise structure"
+  framing since guide 010 later prescribes this file.
+- **Verification:** `mvn -B -ntp verify` from root succeeds post-fix; re-run after
+  tests exist.
+
+## F-002 — JSON-log gate not achievable as literally written
+
+- **Guide section/step:** §4 task 5 check: "`curl localhost:8080/healthz` produces a
+  parseable JSON log line; `jq .level` works on it."
+- **Exact instruction being followed:** curl the endpoint, then run jq over the
+  produced log line.
+- **Expected:** the request generates a log line; `.level` extracts.
+- **Actually happened:** the request generated **no log line at all** (Spring Boot
+  logs no per-request entries by default; Tomcat access logging off). First jq attempt
+  also returned `null` — operator piped the HTTP *response* (`{"status":"ok"}`), a
+  distinct trap the wording invites. Application log output itself IS contracted-format
+  JSON (Boot native `logging.structured.format.console=logstash`; fields `@timestamp`,
+  `logger_name`, `level`) — verified on Hikari WARN lines emitted during DB-down drill.
+- **Environment:** Spring Boot 3.5.4 native structured logging (no extra encoder).
+- **Classification:** Guide ambiguity (gate assumes request logging that was never
+  configured or instructed).
+- **Root cause:** gate conflates "app can emit JSON logs" with "this request emits one".
+- **Minimal correction:** add one explicit `log.info` in HealthController (or enable
+  access logging); then the gate is deterministic.
+- **Why it works:** creates the log event the gate wants to inspect.
+- **Should the guide have anticipated this?** Yes — as written, a faithful learner
+  hits a wall through no fault of their own.
+- **Would a competent developer solve it independently?** Likely yes, but they might
+  wrongly "fix" jq parsing instead of noticing no line is produced.
+- **Verification:** after fix, `curl /healthz && tail -1 log | jq .level` → `"INFO"`.
+
+---
+
+<!-- Detailed entries are appended below this line, newest last. -->
+## F-003 — Test compilation error (implementer's mistake)
+
+- **Guide section/step:** §4 task 7 (writing the tests) — the guide prescribes no
+  test code, so this failure is entirely mine.
+- **What was expected:** suite compiles.
+- **Actually happened:** `incompatible types:
+  org.springframework.http.HttpStatusCode cannot be converted to
+  org.springframework.http.HttpStatus` at HealthEndpointIT.java:46 — I typed the
+  poll-loop variable as `HttpStatus` while `ResponseEntity.getStatusCode()` returns
+  the `HttpStatusCode` interface since Spring Framework 6.
+- **Classification:** Implementation mistake.
+- **Minimal correction:** declare the variable as `HttpStatusCode`.
+- **Why:** interface is the actual return type; comparing with `HttpStatus.OK`
+  constants still works via equals.
+- **Guide's fault?** No — recorded per protocol rule 13 to keep the distinction honest.
+- **Verification:** full `mvn -B -ntp verify` green after fix.
+
+## F-004 — `*IT` test classes silently never executed
+
+- **Guide section/step:** §4 task 7 / gate "`make test` green" — guide requires tests
+  to run via `mvn -B verify` but prescribes no naming/plugin conventions.
+- **What was expected:** all authored tests execute during `verify`.
+- **Actually happened:** output showed only `Tests run: 5` (ReadinessDegradedTest,
+  ReadinessUnitTest). `HealthEndpointIT` and `GracefulShutdownIT` compiled but were
+  skipped: Maven Surefire's default excludes the `*IT` suffix (that's the Failsafe
+  plugin's naming convention; `spring-boot-starter-parent` pre-configures Failsafe
+  but does not bind it unless declared).
+- **Classification:** Implementation mistake + missing instruction (guide is silent on
+  how integration tests should be wired into `verify`; the silent skip makes green
+  builds lie).
+- **Root cause:** my `*IT` naming without binding Failsafe.
+- **Minimal correction:** declare `maven-failsafe-plugin` with
+  `integration-test`/`verify` goals in `app/pom.xml`.
+- **Why it works:** Failsafe picks up `*IT` by default once bound; `verify` then gates
+  on them.
+- **Should the guide have anticipated this?** Partially — "tests must run in `make
+  test`" without stating the mechanism invites exactly this silent-skip trap.
+- **Would a competent developer notice independently?** Only if they read the test
+  counts; a careless one ships "green" with zero ITs executed.
+- **Verification:** rerun shows `Tests run: 9` including both IT classes.
+
+
+**F-004 follow-up:** first application of the pom fix reported success but did not
+persist to disk (tooling hiccup during this validation session); detected on re-run,
+re-applied, verified by `grep -c failsafe pom.xml` = 1 and full-suite rerun.
+Recorded per protocol rule 7 (never hide recovery).
+## F-005 — Acceptance-gate command `make up --wait` is invalid make syntax
+
+- **Guide section/step:** §5 acceptance gates: "`make up --wait` healthy".
+- **What was expected:** services confirmed healthy.
+- **Actually happened:** `make: unrecognized option '--wait'` + full usage dump, exit 2.
+  The `--wait` flag already lives INSIDE the Makefile's `up` recipe
+  (`docker compose up -d --wait`); the guide's extra token reaches make itself.
+- **Classification:** Guide error (acceptance-gate wording).
+- **Minimal correction:** run `make up`; healthiness is enforced by the embedded
+  `--wait`.
+- **Should the guide have anticipated this?** Yes — a copy-paste of its own gate fails.
+- **Verification:** plain `make up` → both containers `(healthy)`.
+
+## F-006 — Task 8 "Push. Confirm CI green" cannot be executed (intentional deviation)
+
+- **Guide section/step:** §4 task 8; §1 claim "CI workflow runs on every push/PR".
+- **What was expected:** remote GitHub Actions run green on push.
+- **Actually happened / constraint:** this validation repo must stay local (user
+  instruction); no remote exists. Additionally the scaffolded workflow would hit
+  F-001's root cause (`mvn -B -ntp verify` from root) until the aggregator pom exists.
+- **Classification:** Intentional deviation + environment limitation.
+- **Compensating verification performed instead:**
+  1. workflow YAML parses (`docker compose config` equivalent: python3 yaml.safe_load)
+  2. the exact CI step command executed locally from root: `mvn -B -ntp verify` green
+  3. detect-app job logic replicated in shell (`test -f app/pom.xml`)
+- **Residual risk:** a remote-only Actions failure mode (e.g., runner image quirks)
+  cannot be ruled out from here. Stated explicitly in VALIDATION_REPORT.
+

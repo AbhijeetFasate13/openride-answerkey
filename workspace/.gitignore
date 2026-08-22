@@ -1,0 +1,46 @@
+# Build outputs
+target/
+*.class
+*.jar
+!maven-wrapper.jar
+out/
+build/
+
+# IDEs
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs & runtime
+*.log
+logs/
+hs_err_pid*
+replay_pid*
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Test & coverage reports
+coverage/
+*.exec
+jacoco*.exec
+surefire-reports/
+
+# Local journals (private learning notes)
+docs/journal/
+
+# Local data
+data/
+tmp/
