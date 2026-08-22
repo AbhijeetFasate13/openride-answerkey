@@ -1,0 +1,86 @@
+# SESSION_CONTEXT — read me first if you are a new AI agent session
+
+## Mission (two-layer)
+
+1. **Product**: `~/Desktop/openride` (public repo) — learn-by-building curriculum,
+   16 guides, references library. DONE through Stage 0 + full guide authoring.
+2. **Validation project** (THIS repo): `~/Desktop/openride-answerkey` — validate the
+   OpenRide guides by implementing them faithfully per an 11-phase protocol,
+   producing ORIGINAL/ANNOTATED guides, FAILURE_LOG, VALIDATION_REPORT, and a
+   reference implementation ("answer key"). **Local only — NEVER push this repo.**
+
+## The protocol (abbreviated — full text was supplied by the user)
+
+Preserve ORIGINAL_GUIDE.md byte-immutable → pre-implementation observations in
+PROTOCOL_NOTES.md → implement as a student who only knows the guide → STOP and log
+every failure to FAILURE_LOG.md BEFORE fixing (never rewrite history; distinguish
+guide-caused vs implementer-caused) → annotate the guide with tiered hints → test
+aggressively → clean-room re-run → production-readiness honesty → VALIDATION_REPORT.
+
+## Repo map
+
+```
+ORIGINAL_GUIDE.md      immutable (sha256 pinned in ORIGINAL_GUIDE.sha256)
+ANNOTATED_GUIDE.md     guide + ⚠️ validation annotations w/ tiered hints
+FAILURE_LOG.md         append-only failure record (F-001…F-006 so far)
+VALIDATION_REPORT.md   final audit for Guide 000
+PROTOCOL_NOTES.md      Phase-2 observations recorded BEFORE implementation
+SESSION_CONTEXT.md     this file
+workspace/             the reference implementation ("answer key")
+  ├── pom.xml          ROOT aggregator (added due to F-001)
+  ├── app/             Spring Boot 3.5.4 / Java 21 app + 8 tests
+  ├── deploy/compose/dev.yml · scripts/{verify-env,verify-stage0}.sh
+  └── .github/workflows/ci.yml
+```
+
+## State: what is DONE
+
+- **Guide 000 validated end-to-end.** All 11 phases executed. All acceptance gates
+  pass incl. failure drill #1 (readyz 503 during DB outage, ~6s recovery without app
+  restart) and real SIGTERM drill (in-flight 200, exit 4s). Clean-room clone PASS.
+  Report: VALIDATION_REPORT.md (verdict: usable-with-traps).
+- Failures logged: F-001 (guide error: make test needs root pom), F-002 (guide
+  ambiguity: JSON-log gate), F-003 (impl mistake: HttpStatusCode), F-004 (impl
+  mistake + missing instruction: *IT needs failsafe binding), F-005 (guide error:
+  `make up --wait` syntax), F-006 (deviation: no push allowed → CI verified locally).
+
+## Rules for continuing
+
+1. One guide per validation run is realistic; do NOT batch loosely — rigor over speed.
+2. For each new guide N: `cp ~/Desktop/openride/docs/guides/NNN*.md ORIGINAL_GUIDE_NNN.md`
+   (+ sha256 file), fresh PROTOCOL_NOTES_NNN.md BEFORE implementing, prefix failures
+   F-0NN-xx, extend ANNOTATED_GUIDE (one file per guide or one combined — pick and
+   stay consistent), append a dated section here at session end.
+3. Student workspace per guide lives under workspace/ (continue same repo; commit
+   after each gate milestone). Never modify files under the openride product repo as
+   part of validation.
+4. NEVER push openride-answerkey. NEVER edit ORIGINAL_GUIDE*.
+5. If uncertain whether guide-bug or own-mistake: record uncertainty explicitly.
+
+## Environment facts
+
+macOS darwin · Apple Silicon · Docker Desktop (compose v2.40) · JDK **25** LTS
+(contract allows ≥21) · Maven 3.9.11 · git 2.42 · jq present (/usr/bin/jq) ·
+k6 NOT installed · Spring Boot chosen: 3.5.4 · dev deps live in compose project
+name "compose" (containers compose-postgres-1 / compose-redis-1).
+
+## Queue: remaining validations, in order, with known heads-ups
+
+| # | Guide | Heads-up from Stage-0 findings |
+|---|---|---|
+| next | **010 Modular Monolith** | root pom ALREADY exists (F-001 carry-over) — guide 010 task 1 must be adapted/annotated accordingly; CITEXT needs `CREATE EXTENSION citext` in migration; gen_random_uuid() builtin on PG16 ✓; needs ArchUnit dep; load tool = "k6 or equivalent" (k6 absent — either brew install or justify alternative); seeder sizes contracted (10k users etc.) |
+| then | 020 Caching | Redis usage enters app first time; single-flight self-build before reading Caffeine |
+| then | 030 Realtime | biggest engineering lift so far; concurrency-model spike REQUIRED data artifact; soak rig needed |
+| then | 040 Matching | four reservation strategies + contention harness; T-1 activation |
+| then | 050 Trip FSM | property-based testing framework choice needed |
+| then | 060 Kafka | Testcontainers kafka; ordering/rebalance drills |
+| then | 070 Outbox | fault-injector tooling; E-1/E-2/E-3 activations |
+| then | 080 Payments | flagship; M-* activations; mock PSP profiles; recon engine |
+| then | 085→140 | resilience, ClickHouse, SLOs, ladder (needs k6!), K8s ministack (k3d install needed), chaos (Chaos Mesh needs cluster), 100k campaign |
+
+## Session log (append one block per session)
+
+### Session 1 — 2026-08-22
+- Created validation repo; validated Guide 000 through ALL 11 phases; deliverables
+  complete; clean-room PASS; 6 failures logged (3 guide-caused). Committed through
+  "final: report+context" (see git log).
