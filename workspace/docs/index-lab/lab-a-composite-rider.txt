@@ -1,0 +1,36 @@
+# Lab A — composite (rider_id, requested_at DESC), rider7's ~30 trips in a 50k table
+## WITH idx_trip_requests_rider_requested
+                                                                         QUERY PLAN                                                                         
+------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.41..83.96 rows=20 width=34) (actual time=0.024..0.076 rows=20 loops=1)
+   Buffers: shared hit=23
+   ->  Index Scan using idx_trip_requests_rider_requested on trip_requests  (cost=0.41..104.85 rows=25 width=34) (actual time=0.023..0.074 rows=20 loops=1)
+         Index Cond: (rider_id = '2eced1c9-6512-425c-a719-391522cb63a0'::uuid)
+         Buffers: shared hit=23
+ Planning:
+   Buffers: shared hit=119 read=1
+ Planning Time: 0.336 ms
+ Execution Time: 0.096 ms
+(9 rows)
+
+
+## WITHOUT (index dropped)
+DROP INDEX
+                                                       QUERY PLAN                                                        
+-------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=1340.58..1340.63 rows=20 width=34) (actual time=1.727..1.729 rows=20 loops=1)
+   Buffers: shared hit=718
+   ->  Sort  (cost=1340.58..1340.64 rows=25 width=34) (actual time=1.726..1.727 rows=20 loops=1)
+         Sort Key: requested_at DESC
+         Sort Method: quicksort  Memory: 26kB
+         Buffers: shared hit=718
+         ->  Seq Scan on trip_requests  (cost=0.00..1340.00 rows=25 width=34) (actual time=0.003..1.710 rows=25 loops=1)
+               Filter: (rider_id = '2eced1c9-6512-425c-a719-391522cb63a0'::uuid)
+               Rows Removed by Filter: 49975
+               Buffers: shared hit=715
+ Planning:
+   Buffers: shared hit=91
+ Planning Time: 0.222 ms
+ Execution Time: 1.748 ms
+(14 rows)
+

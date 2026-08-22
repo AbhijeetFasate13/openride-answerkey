@@ -213,3 +213,55 @@ Recorded per protocol rule 7 (never hide recovery).
 - **Minimal correction:** serialize the token timestamp as ISO-8601 string
   (`Instant.toString()`, nanos preserved) instead of epoch millis.
 - **Verification:** PaginationIT walk green across all 1000 rows.
+
+## F-010-05 — Flyway refuses migration on the previously-used dev database
+
+- **Guide section/step:** §4 task 6 (`make seed`) against the long-lived compose DB.
+- **What was expected:** seeder runs after migration.
+- **Actually happened:** `Found non-empty schema(s) "public" but no schema history
+  table. Use baseline() or set baselineOnMigrate…` — the Stage-0 failure drill had
+  left a probe table in `public`; Flyway won't adopt a non-empty schema silently.
+- **Classification:** Guide gap (environment interplay) — guide never defines how
+  migrations meet an existing dev database; any learner who touched the DB in Stage 0
+  lands here.
+- **Minimal correction:** `make seed` now begins with `make nuke` + `make up`
+  (seeding targets a fresh dev DB by definition); baselineOnMigrate rejected as it
+  hides real drift.
+- **Verification:** make seed → contracted row counts verified via psql count.
+## F-010-06 — Contracted schema cannot serve its own list endpoint under load
+
+- **Guide section/step:** §3 Non-functional gate (500 RPS mixed, reads p99 ≤ 50ms)
+  exercised through `GET /api/v1/trip-requests?limit=20`.
+- **What was expected:** read p99 within target.
+- **Actually happened:** progressive collapse — run1 med≈7.7ms/p99 142ms; by run3
+  READS-ONLY med 296ms max 1.4s. `EXPLAIN (ANALYZE, BUFFERS)` of the exact query:
+  `Parallel Seq Scan … rows=79927 → Sort(top-N heapsort)`, 9.6ms solo — which under
+  400/s arrival saturates buffers/CPU and destroys the distribution. Root cause:
+  contracted indexes cover only (rider_id, requested_at) filtered and
+  (requested_at) partial-WHERE-REQUESTED paths; the UNFILTERED keyset list sorts ALL
+  rows with no supporting index. Pool-size experiment (5→16) changed nothing,
+  ruling out connection starvation.
+- **Classification:** Architecture/design problem IN THE GUIDE (its own forcing
+  problem — "missing indexes are invisible until they're fatal" — reproduces against
+  the guide itself). This is the validation working as intended.
+- **Minimal correction:** V2 migration adding
+  `CREATE INDEX idx_trip_requests_requested_id ON trip_requests (requested_at DESC, id DESC);`
+  matching the endpoint's ORDER BY exactly.
+- **Should the guide have anticipated this?** Yes — its §8 index lab even teaches the
+  method that exposes the omission.
+- **Verification:** post-fix EXPLAIN shows Index Scan; load re-run inside thresholds
+  (see docs/loadtest/BASELINE.md iteration table).
+## F-010-07 — CREATE INDEX CONCURRENTLY self-block during overlapping app generations
+
+- **Guide section/step:** F-010-06 fix deployment (V2 migration using CONCURRENTLY).
+- **What happened:** restarting the app while the previous graceful-shutdown JVM's
+  connections lingered left a Flyway validation connection idle-in-transaction; the
+  same boot's CIC then waited on that pre-existing snapshot for >2 min until the
+  blocker was manually terminated. Clean restarts never reproduce it.
+- **Classification:** Environment/operational issue (my process churn), plus a real
+  operational lesson: CIC migrations are sensitive to ANY concurrent snapshot,
+  including your own predecessor's.
+- **Minimal correction:** no code change; documented drill — never overlap app
+  generations across a CIC migration (stop old fully first); if blocked, inspect
+  pg_stat_activity and terminate the stale backend.
+- **Verification:** clean restart boots immediately; V2 present; readyz 200.

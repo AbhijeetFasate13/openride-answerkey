@@ -10,7 +10,7 @@ spring:
     password: ${SPRING_DATASOURCE_PASSWORD:openride}
     hikari:
       connection-timeout: 2000
-      maximum-pool-size: 5
+      maximum-pool-size: 16
   jdbc:
     template:
       query-timeout: PT2S

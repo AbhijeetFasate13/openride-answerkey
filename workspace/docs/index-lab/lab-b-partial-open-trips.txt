@@ -1,0 +1,35 @@
+# Lab B — partial index on open trips (45k matching rows of 50k)
+## WITH idx_trip_requests_open_requested
+                                                                          QUERY PLAN                                                                           
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.29..1.00 rows=20 width=24) (actual time=0.011..0.014 rows=20 loops=1)
+   Buffers: shared hit=3
+   ->  Index Scan using idx_trip_requests_open_requested on trip_requests  (cost=0.29..1590.55 rows=45017 width=24) (actual time=0.011..0.012 rows=20 loops=1)
+         Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=118
+ Planning Time: 0.237 ms
+ Execution Time: 0.022 ms
+(8 rows)
+
+
+## WITHOUT (index dropped)
+DROP INDEX
+                                                          QUERY PLAN                                                           
+-------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=2537.89..2537.94 rows=20 width=24) (actual time=6.720..6.722 rows=20 loops=1)
+   Buffers: shared hit=718
+   ->  Sort  (cost=2537.89..2650.43 rows=45017 width=24) (actual time=6.720..6.720 rows=20 loops=1)
+         Sort Key: requested_at DESC
+         Sort Method: top-N heapsort  Memory: 26kB
+         Buffers: shared hit=718
+         ->  Seq Scan on trip_requests  (cost=0.00..1340.00 rows=45017 width=24) (actual time=0.003..4.258 rows=45000 loops=1)
+               Filter: ((status)::text = 'REQUESTED'::text)
+               Rows Removed by Filter: 5000
+               Buffers: shared hit=715
+ Planning:
+   Buffers: shared hit=101
+ Planning Time: 0.244 ms
+ Execution Time: 6.736 ms
+(14 rows)
+
