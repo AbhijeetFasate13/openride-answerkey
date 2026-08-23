@@ -151,3 +151,28 @@ changes remain: BASELINE.md g020 section needs rewrite, cache-mix.js regenerated
 
 **Failure IDs:** F-001..006 (g000), F-010-01..08 (g010), F-020-01..06 (g020).
 Queue unchanged: 030 realtime next → 040 matching → 050 trip FSM …
+
+### Session 4 — 2026-08-23 (guide 020 CLOSED — handoff complete)
+
+Finished the Session-3 remaining-work list, in order:
+1. BASELINE.md guide-020 section rewritten with contracted-mix Run A/B numbers
+   (Run A: p99 0.99ms / ratio 99.96%; Run B: p99 0.72ms → limiter overhead ≈0);
+   old easier-mix table removed, method notes + drill paragraph kept.
+2. ANNOTATED_GUIDE_020.md written at repo root (F-020-01..06 mapped to sections,
+   A-203 quirk documented, environment traps pre-loaded).
+3. VALIDATION_REPORT.md "Validation Run 3" appended — verdict: guide 020 CLEAN
+   (zero guide-caused failures; two harness "submission ≠ concurrency" lessons).
+4. Clean-room PASS: fresh clone ~/Desktop/cr020 → make up → make seed (V1+V2 on
+   empty schema; counts exact 10k/2k/3k/50k) → verify-guide020.sh PASS (57 allowed /
+   103 rejected, both replicas 429) → mvn verify BUILD SUCCESS (11 unit + 15 IT).
+5. Committed as 0b57045 + this docs commit. NEVER pushed.
+
+Environment incidents this session:
+- Docker Desktop daemon was DOWN at clean-room start (socket gone); `open -a Docker`
+  recovered it in ~20s. All containers had exited with it (clean slate, actually
+  convenient). Host :8081 freed by user stopping the bugtracking user-service stack.
+- Orphaned g020 app JVMs (88906 etc.) killed before clean room per handoff.
+
+State for next session: guide 020 FULLY closed. Queue: **030 Realtime next**
+(biggest lift so far — WS rig + concurrency-model spike REQUIRED data artifact),
+then 040 matching → 050 trip FSM → 060 Kafka … cr020 clone can be deleted or kept.

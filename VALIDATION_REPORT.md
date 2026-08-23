@@ -250,6 +250,10 @@ concurrency-class 2 (F-03,F-05) · environment 1 (F-06) · security issues 0
   correct X-RateLimit-* + Retry-After, rejections split 54/50 across replicas
 - Suite: 9 IT classes / 15 tests green (`mvn -pl app -am verify`)
 - ADRs filed: ADR-006 (cache strategy & TTL policy), ADR-007 (rate-limit algorithm)
+- Clean-room (fresh clone ~/Desktop/cr020): make up ✓ → migrate V1+V2 on empty
+  schema ✓ → make seed exact contracted counts (10k users / 2k drivers / 3k
+  vehicles / 50k trips) ✓ → two-replica drill PASS (57 allowed / 103 rejected,
+  429s both replicas) → mvn verify BUILD SUCCESS (11 unit + 15 IT)
 
 ## Remaining limitations
 
