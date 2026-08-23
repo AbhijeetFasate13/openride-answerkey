@@ -236,3 +236,32 @@ is milliseconds; wire-vs-storage status vocabularies need ONE mapping; jcmd
 Thread.dump_to_file JSON for parked VTs; rigs must count SUCCESSFUL connections.
 
 Queue: 040 matching → 050 trip FSM → 060 Kafka … (unchanged). NEVER push.
+
+### Session 6 — 2026-08-23 (guide 040 CLOSED — clean-room PASS)
+
+Guide 040 (Geospatial Matching & Dispatch) validated end-to-end, all phases:
+- ORIGINAL pinned (e2ab1e7a…); PROTOCOL_NOTES_040 pre-registered A-401…A-415
+- V3 migration: drivers.version/reserved_trip_id, RESERVED status vocabulary,
+  trips table (minimal MATCHING/ASSIGNED/EXPIRED)
+- Matching module: H3 res8+k2 (ADR-011), candidate gen ≤25ms p99 @20k pool,
+  scorer w/ deterministic tiebreaks, S1–S4 strategies behind one interface,
+  offer loop w/ timeout sweep + fallback
+- T-1: 20 runs × 4 strategies × 100 riders — ZERO double assignments
+- Benchmark table published; S1 chosen (ADR-012) citing own numbers
+- Gates: e2e p99 1722ms ≤2s @500VU; candidate-gen 15.6ms ≤25ms
+- Drills 5/5 (lease self-heal, PG-down divergence documented+reconciled)
+- Failures F-040-01…16 logged BEFORE fixes (16 total: 12 impl, 2 env,
+  0 explicit guide errors, verdict usable-with-traps)
+- Clean-room cr040 PASS: seed exact + V3 + mvn verify green + drills 5/5
+- SYNC executed: openride guide 040 field reports ALL 16 IDs (commits
+  24b9f8e, e977460 — guide file only)
+- Session log entry added (~/.config/opencode/session-log.md)
+
+KEY LESSONS: hot-state/system-of-record must transition together (F-040-10 —
+the run's deepest catch); @SpringBootTest re-declaration silently downgrades to
+MOCK (F-040-04); Lettuce pipelining needs a pool or it dial-storms ephemeral
+ports (F-040-12); benchmarks need outcome invariants (F-040-07); pkill -f
+self-match kills your shell (F-040-15).
+
+Queue: **050 Trip FSM next** (property-based testing framework choice needed)
+→ 060 Kafka → 070 Outbox → … NEVER push answerkey.
