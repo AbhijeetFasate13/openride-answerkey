@@ -2,6 +2,9 @@ server:
   shutdown: graceful
 
 spring:
+  threads:
+    virtual:
+      enabled: true
   lifecycle:
     timeout-per-shutdown-phase: 30s
   datasource:
@@ -29,3 +32,9 @@ management:
 ratelimit:
   capacity: 50
   refill-per-second: 25
+
+realtime:
+  ttl-seconds: 90
+  queue-capacity: 100000
+  writers: 4
+  ping-interval-seconds: 15

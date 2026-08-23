@@ -33,7 +33,7 @@ public abstract class AbstractIntegrationTest {
     registry.add("spring.datasource.hikari.connection-timeout", () -> "2000");
   }
 
-  @Autowired TestRestTemplate rest;
+  @Autowired public TestRestTemplate rest;
 
   UUID createRider(String email) {
     String phone = "+919" + String.format("%09d", Math.abs(email.hashCode()) % 1_000_000_000);
@@ -45,7 +45,7 @@ public abstract class AbstractIntegrationTest {
     return UUID.fromString(JsonPath.read(res.getBody(), "$.id"));
   }
 
-  static HttpEntity<String> jsonEntity(String body) {
+  public static HttpEntity<String> jsonEntity(String body) {
     HttpHeaders headers = new HttpHeaders();
     headers.set("Content-Type", "application/json");
     return new HttpEntity<>(body, headers);

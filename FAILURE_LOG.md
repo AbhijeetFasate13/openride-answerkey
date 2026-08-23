@@ -397,3 +397,63 @@ Fix: correct the import. Verification: compile green.
   client BEFORE the servers; a 6-byte netcat probe isolates protocol vs transport
   in seconds.
 - **Verification:** wire capture shows trailing \n; both variants complete.
+## F-030-02 — TTL unit mismatch: pos hashes expire in 90 MILLISECONDS
+
+- **Guide section/step:** §4 task 3 (ingest pipeline → Redis writes with TTL 90s
+  freshness). Implementation detail is mine (guide specifies TTL 90s, not mechanics).
+- **What was expected:** location frame → pos hash persists ~90s, readable by nearby.
+- **Actually happened:** frames counted in (location_frames_in_total=1), writer timers
+  recorded a successful Redis write, yet `HGETALL pos:<id>` empty and nearby blind.
+  Evidence chain: metric names use underscores not dots (first 404 red herring);
+  manual EVAL of the same Lua with ttl=90000 persisted fine; app passes
+  `realtime.ttl-seconds=90` straight into `PEXPIRE` (milliseconds!) → key dies in
+  90ms between write and any read. Classic unit mismatch, silent because the Lua
+  return value (1=accepted) was ignored by the caller.
+- **Classification:** Implementation mistake.
+- **Minimal correction:** pass ttlSeconds*1000 to the PEXPIRE arg (keep config in
+  seconds); assert the boolean return of writeLocation in writer for visibility.
+- **Secondary (same root-cause session):** ack coalescer ticked with the ping
+  interval (15s) making worst-case ack latency 15s — contract allows ≤1/s but a
+  learner's own tests rightly expect prompt acks. Split: dedicated 1s ack-flush,
+  pings stay on the slow interval.
+- **Verification:** pos key survives ≥60s; nearby returns driver; ack arrives <2s.
+**F-030-02 follow-up:** after the TTL fix, pos keys STILL invisible to probes —
+second root cause uncovered (see F-030-03). With probes aimed correctly, the fixed
+TTL verified: pos hash persists ~90s (ttl=31 observed after ~60s elapsed).
+
+## F-030-03 — Dual Redis split-brain: native host redis-server shadows compose
+
+- **Guide section/step:** §3 state rules assume hot state lives in THE dev Redis
+  (compose service); §4 task 3 writes + nearby reads must share one instance.
+- **What happened:** this machine runs a NATIVE redis-server bound to
+  127.0.0.1:6379 while Docker forwards compose-redis-1 on *:6379. Loopback bind
+  wins, so everything connecting to localhost:6379 (app, all ITs, drills —
+  including guide 020's cache counters and two-replica drill!) talks to the
+  NATIVE instance; my debugging probes used `docker exec … redis-cli` and
+  inspected the compose instance — empty, hence "writes vanish".
+  Discovered via lsof: java↔127.0.0.1:6379 ESTABLISHED + two node clients also
+  attached to the native instance (other live projects depend on it).
+- **Classification:** Environment/tooling issue (validator machine), not a guide
+  error. Behavior was CONSISTENT (all components hit the same native Redis), so
+  no prior result is invalidated — but "dev stack = compose" is factually false
+  on this laptop until native redis is stopped.
+- **Decision:** do NOT kill the shared native Redis (live consumers exist);
+  document the shadowing, keep app+tests on localhost:6379. Compose Postgres is
+  unaffected (5432 not shadowed). Flagged in VALIDATION_REPORT limitations.
+- **Verification:** `redis-cli hgetall pos:<id>` (native) shows frame data;
+  `docker exec compose-redis-1 redis-cli` shows none — split confirmed.
+## F-030-04 — IT polled DB for wire-level status token ("ONLINE" vs "AVAILABLE")
+
+- **Guide section/step:** §4 task 4 check (flip path) — test harness only.
+- **What happened:** NearbyReadIT.flip awaited `status == "ONLINE"` against
+  drivers.status, whose contracted vocabulary (guide 010 schema CHECK constraint)
+  is 'OFFLINE'/'AVAILABLE'/'ON_TRIP' — server maps ONLINE→AVAILABLE. Server-side
+  debug proved the write committed on first try; the poll just never matched and
+  burned its 5s window. LocationGatewayIT had used the correct literal and passed.
+- **Classification:** Implementation mistake (test).
+- **Minimal correction:** map wire token to column value in the helper
+  (ONLINE→AVAILABLE, OFFLINE→OFFLINE); remove temporary DBG instrumentation from
+  handler + test added during F-030-02/03 investigation.
+- **Lesson:** two vocabularies (wire contract vs storage contract) is exactly the
+  kind of seam where literals silently diverge — assert through ONE mapping.
+- **Verification:** full suite green incl. both realtime IT classes.

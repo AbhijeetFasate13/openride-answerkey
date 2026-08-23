@@ -30,6 +30,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
   protected boolean shouldNotFilter(HttpServletRequest request) {
     String p = request.getRequestURI();
     return p.equals("/healthz") || p.equals("/readyz") || p.startsWith("/dev/")
+        || p.startsWith("/ws/")
         || p.startsWith("/actuator");
   }
 
