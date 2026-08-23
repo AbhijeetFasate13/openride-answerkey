@@ -329,3 +329,86 @@ Guide 030: **usable as written — zero guide defects found across all phases.**
 Its forcing problems are genuinely discriminating (both design flaws were caught
 by guide-authored gates, not by review). Recommended minor edit: state that WS
 connector limits (e.g., Tomcat maxConnections) are part of task-7 calibration.
+
+---
+
+# Validation Run 5 — Guide 040 (Geospatial Matching & Dispatch)
+
+Date: 2026-08-23 · Original: ORIGINAL_GUIDE_040.md (SHA256 e2ab1e7a…, pinned)
+
+## Executive summary
+
+**All contracted gates measured PASSING.** T-1 proven across the full contracted
+matrix — 100 riders × pool sizes 1..5 × 20 runs × all four reservation
+strategies — with zero double-assignments and sub-100ms deterministic loser
+rejection. Strategy benchmark table published with outcome-invariant checks;
+matching e2e p99 **1722 ms ≤ 2s** at 500 concurrent (26k full flows incl.
+simulated accept latency); candidate generation p99 **15.6 ms ≤ 25 ms** against
+a 20,000-driver live hot pool; both S3 drills green (lease self-heal + PG-down
+divergence documented and reconciled). ADRs 011/012 cite own data.
+
+The run's deepest catch: **the hot-state/system-of-record seam** (F-040-10).
+The guide demands "AVAILABLE drivers from hot state" AND "reserve exactly one
+driver" without ever stating that reservations must be written BACK into hot
+state — a faithful implementation passes every unit gate, then collapses to
+0% match success at exactly contracted scale because candidates lie about
+availability. This is the guide's own forcing problem turned inward, and it is
+the single most valuable lesson guide 040 teaches.
+
+## Findings summary (FAILURE_LOG F-040-01…16)
+
+| ID | Class | Essence |
+|---|---|---|
+| F-040-01 | Impl mistake (test oracle) | "Known cell" literal from memory was wrong; cross-verified via independent python h3 binding |
+| F-040-02 | Impl mistake | Math.floor(4.55/0.05)=90 in IEEE754 → rating bucket quantized boundary values DOWN; epsilon fix |
+| F-040-03 | Impl mistake (test design) | Latitude-mirrored points aren't bitwise-equal distances → tiebreak tests tested rounding noise; longitude mirroring forces exact ties |
+| F-040-04 | Impl mistake | Re-declared @SpringBootTest silently downgraded nested classes to MOCK env → wsContainer boot failure (bisect trail: 5 dead hypotheses before annotation-inheritance hypothesis) |
+| F-040-05 | Harness resource budgeting | Hikari 16 polluted <100ms loser gate; pools >PG max_connections starved sibling contexts |
+| F-040-06 | Impl mistake | Stream.toList() immutability crashed offer-loop queue consumption |
+| F-040-07 | Impl mistake (benchmark) | Stale Redis leases made S3 "measure" fail-NX at 72k/s; winners column caught it |
+| F-040-08 | **Config gap (caught by gate)** | 16-connection pool vs 500 concurrent matches: 47% failures, Hikari queueing death spiral |
+| F-040-09 | Harness realism | Static seed dies to TTL+freshness ≤120s; matching needs LIVE hot state |
+| F-040-10 | **Design flaw (caught by gate)** | Reservations never written back to hot state → candidates lie → doomed-CAS scans → 95% EXPIRED at contract scale |
+| F-040-11 | Harness modeling | Refresher clobbered avail flips; closed-loop load vs open supply drains any finite pool |
+| F-040-12 | Config gap | Lettuce pipelining without pool = fresh TCP per call → ephemeral-port exhaustion (BindException storm) |
+| F-040-13 | Harness state mgmt | TTL-lapsed hashes rebuilt WITHOUT avail field → healthy drivers invisible |
+| F-040-14 | Environment | External actor cleanly stopped compose containers mid-run (not reproducible from repo) |
+| F-040-15 | Tooling | pkill -f pattern matched invoking shell → self-kill races during app restarts |
+| F-040-16 | Test isolation | Pipeline IT asserted global hot-state contents; benchmark fleet broke it; geographic isolation fix |
+
+Failure statistics: total 16 · guide-caused **0 explicit / 1 structural** (see
+verdict) · impl mistakes 12 · environment 2 · security issues 0
+
+## Evidence highlights
+
+- T-1 artifact: ContentionHarnessIT (4 strategy contexts × 20 runs), service-level
+- Benchmark: docs/matching/benchmark.md (+ BASELINE.md g040 section)
+- E2e rig: loadtest/matching-e2e.js + scripts/{seed-hot,hot-refresh,recycle-drivers}.sh
+- Drills transcript: scripts/drills-g040.sh (5/5 PASS incl. divergence doc)
+- ADRs 011 (H3 res 8 + k-ring 2 ≈ 2.06km covering radius, unit-proven),
+  012 (S1 chosen citing own numbers; distributed-lock rejection argument)
+- Suite: 22 unit + 21 IT green, incl. Scorer determinism tests and
+  MatchingPipelineIT (fallback-to-second-candidate within SLA)
+
+## Remaining limitations
+
+1. E2e offer failures ~1.4%: recycle-lag windows in the supply model (trip
+   completion is guide 050); latency gates measured over completed flows
+2. Single-machine noise: host shares Docker with unrelated stacks; one run had
+   compose containers stopped externally mid-window (F-040-14) — re-run policy:
+   verify container health pre/post window
+3. Startup reconciliation for JVM-death-orphaned RESERVED rows documented but
+   not implemented (natural fit for guide 070 outbox)
+4. pendingCandidates is in-memory/single-instance by design; multi-replica
+   dispatch coordination arrives with Kafka (guide 060)
+5. Guides 050–140 remain queued
+
+## Verdict
+
+Guide 040: **usable-with-traps.** No outright errors — but two structural
+omissions cost real time at exactly the contracted scale: (1) it never states
+that reservation transitions must propagate into hot state (F-040-10), and
+(2) its NFR gates assume infrastructure budgets (connection pools, live hot
+state, ephemeral ports) that no earlier guide teaches you to size (F-040-05/08/
+09/11/12). A learner who survives this guide has genuinely earned the matching
+layer — but the annotated field reports are essential scaffolding here.

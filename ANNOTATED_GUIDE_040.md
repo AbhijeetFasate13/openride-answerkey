@@ -203,6 +203,98 @@ contexts × pool stays under it (64 each here).
 
 Last resort: answer key workspace/app/src/test/java/com/openride/common/AbstractIntegrationTest.java
 
-### Tasks 8–10 — annotations appear here as roadblocks hit
+### Task 8 (benchmark)
+
+⚠️ **F-040-07:** your S3 numbers will look AMAZING and be completely fake if
+round resets don't clear leases.
+
+<details><summary>Hint 1</summary>
+72,000 reserves/s with ZERO DB winners — what did the benchmark actually
+measure? What does SET NX do when the key already exists?
+</details>
+
+<details><summary>Hint 2</summary>
+Leases live PX 15000; a round takes ~2ms. After warmup round one, every
+"attempt" is just failing SET NX instantly. Reset must delete reserve:* keys.
+</details>
+
+<details><summary>Hint 3</summary>
+Add an outcome invariant per round: RESERVED count == min(riders, drivers).
+A benchmark without an outcome check publishes confident nonsense.
+</details>
+
+Last resort: answer key workspace/app/src/test/java/com/openride/matching/reservation/ReservationBenchmark.java
+
+### Tasks 9–10 (offer loop + drills)
+
+⚠️ **F-040-06:** `Stream.toList()` is immutable — popping candidates from the
+scored queue throws UnsupportedOperationException on first advance.
+
+Last resort: answer key workspace/app/src/main/java/com/openride/matching/domain/TripMatchService.java
+
+⚠️ **Drill semantics note:** "lease expires → driver returns to AVAILABLE" is
+literally true only for crashes BETWEEN lease acquire and DB confirm (the row
+never left AVAILABLE; TTL bounds the leak). A crash AFTER confirm leaves a
+RESERVED row whose repair belongs to the offer-timeout sweep while alive and to
+startup reconciliation after JVM death — documented in scripts/drills-g040.sh.
+
+## §3 Non-functional gates — annotations
+
+⚠️ **F-040-08 / F-040-12:** at contracted scale (500 concurrent), defaults from
+earlier guides collapse: Hikari pool 16 → connection-queueing death spiral;
+Lettuce WITHOUT a pool opens a fresh TCP connection per pipelined read →
+ephemeral-port exhaustion (`BindException` storms).
+
+<details><summary>Hint 1</summary>
+47% HTTP failures with `HikariPool - Connection not available (total=16,
+active=16, waiting=467)`? That's not matching logic, that's queueing math.
+</details>
+
+<details><summary>Hint 2</summary>
+Each create needs ~4 sequential DB round-trips; 500 concurrent ÷ 80 connections
+× 4 ops ≈ seconds of queueing. And BindException on OUTBOUND connects = OS
+ephemeral port exhaustion — who dials thousands of times per second?
+</details>
+
+<details><summary>Hint 3</summary>
+Pool sized so 500-in-flight × ops-per-request fits (80 here, PG max_connections
+headroom respected); enable spring.data.redis.lettuce.pool (+commons-pool2) so
+pipelines borrow instead of dial.
+</details>
+
+Last resort: answer key workspace/app/src/main/resources/application.yml
+
+⚠️ **F-040-10 — THE lesson of this guide:** hot state and Postgres are two
+stores that WILL disagree unless every reservation transition writes both.
+Reserve → avail=0; release/timeout → avail=1. Without this, candidate lists
+fill with phantom-available drivers, every create burns its whole CAS budget
+on taken drivers, and match success collapses to ~1% at contract scale while
+every unit test stays green.
+
+<details><summary>Hint 1</summary>
+Sequential probes match fine; under load everything returns EXPIRED-no-offer.
+What does generate() believe about drivers that are actually reserved?
+</details>
+
+<details><summary>Hint 2</summary>
+The nearest N candidates get reserved FIRST (scoring order); they still say
+avail=1 in Redis, so every later request re-scans them and loses CAS after
+CAS until its candidate budget is spent.
+</details>
+
+<details><summary>Hint 3</summary>
+Flip pos-hash avail on win/release inside TripMatchService (markHot). The read
+path then tells the truth without any join back to Postgres.
+</details>
+
+Last resort: answer key workspace/app/src/main/java/com/openride/matching/domain/TripMatchService.java
+
+⚠️ **Harness realism cluster (F-040-09/11/13):** hot state is ALIVE data —
+TTL ≤120s + freshness ≤60s mean static seeds die mid-run; refreshers must
+preserve avail (HSETNX, not HSET) or they resurrect reserved drivers; accepted
+matches consume supply permanently, so closed-loop load needs a recycle model
+(trip completion is guide 050).
+
+Last resort: answer key workspace/scripts/{seed-hot,hot-refresh,recycle-drivers}.sh
 
 *(incremental — see git history of this file)*

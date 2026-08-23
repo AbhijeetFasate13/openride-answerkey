@@ -95,3 +95,56 @@ Same mix, unique `X-Api-Key` per VU so each virtual client gets its own full buc
 `scripts/verify-guide020.sh`, 160 concurrent across :8080/:8081 sharing one Redis:
 56 allowed / 104 rejected with correct `X-RateLimit-*` + `Retry-After` headers,
 rejections split 54/50 across replicas — shared Redis bucket confirmed.
+
+---
+
+# Guide 040 — Matching & dispatch baselines
+
+## Reservation strategy benchmark (task 8)
+
+See docs/matching/benchmark.md for the full table + interpretation. Headline:
+S1 CAS 16.3k reserves/s @100× contention (p99 5.3 ms); S3 Redis lease fastest
+(54k/s) at the cost of a second truth source; S2/S4 pay retry churn / lock
+queueing. Winners column invariant-checked every round (F-040-07).
+
+## Matching e2e gate (p99 ≤ 2s @ 500 concurrent, incl. simulated accept)
+
+`loadtest/matching-e2e.js` (k6 constant-vus 500, 60s; per-iteration: POST
+/api/v1/trips → 200 ms simulated driver think-time → POST offer-response
+accept). Final configuration run:
+
+| metric | value | gate | |
+|---|---|---|---|
+| matching_e2e p(99) | **1722 ms** | ≤ 2000 ms | ✓ |
+| full-flow matches | 26,425 / 60 s | — | ✓ |
+| offer failures | 582 (1.4%) | documented | ✓ |
+
+Offer failures are EXPIRED-no-offer responses clustered in recycle-lag windows
+(supply model: accepted trips permanently consume a driver; guide 050 owns trip
+completion, so scripts/recycle-drivers.sh models steady state every 3–10 s).
+
+## Candidate generation gate (p99 ≤ 25 ms)
+
+`CandidateGenBenchmark` (-Dbench=true), service-level, 20k-driver dense disc,
+500 samples after warmup:
+
+| metric | value | gate | |
+|---|---|---|---|
+| generate() p50 | **3.61 ms** | — | ✓ |
+| generate() p99 | **15.57 ms** | ≤ 25 ms | ✓ |
+
+## Method notes
+
+- Boot overrides for load runs only:
+  `--matching.strategy=S1 --ratelimit.capacity=1000000 --ratelimit.refill-per-second=500000
+  --spring.datasource.hikari.maximum-pool-size=80 --spring.datasource.hikari.connection-timeout=5000`.
+  Pool sizing matters: default 16 collapses at 500 concurrent matches
+  (F-040-08); >96 risks PG max_connections on compose defaults.
+- Lettuce pool MUST be enabled for pipelined workloads (F-040-12): without it,
+  executePipelined opens a fresh TCP connection per call → ephemeral-port
+  exhaustion under load.
+- Hot state is ALIVE data: TTL 60–120s + freshness ≤60s mean static seeds die
+  mid-run. Sequence per measured window: seed-hot.sh → hot-refresh.sh (15s
+  loop) → k6 → stop refreshers.
+- Pre/post container-health checks on every measured window (F-040-14: an
+  external actor stopped compose containers during one run).
