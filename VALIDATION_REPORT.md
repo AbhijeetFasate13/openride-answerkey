@@ -412,3 +412,67 @@ that reservation transitions must propagate into hot state (F-040-10), and
 state, ephemeral ports) that no earlier guide teaches you to size (F-040-05/08/
 09/11/12). A learner who survives this guide has genuinely earned the matching
 layer — but the annotated field reports are essential scaffolding here.
+
+---
+
+# Validation Run 6 — Guide 050 (Trip State Machine)
+
+Date: 2026-08-24 · Original pinned `b41e2792…f592f` · Clean room `~/Desktop/cr050` @ 7d6dd65
+
+## What was validated
+
+Legal-transitions-only FSM over trips: transition table as data + single
+`transit()` entry point, idempotency store with concurrent-duplicate waiting,
+seven endpoints wired through transit+idempotency, append-only audit exposed
+via GET, pending_intents outbox-preview with exactly-once claim table +
+startup recovery, property gate ≥10k random sequences, kill -9 drills (a)/(b),
+cancel storm, two ADRs.
+
+## Gates
+
+| Gate | Result |
+|---|---|
+| T-2 property ≥10k sequences | PASS — 10,000 sequences, 9,474 applied transitions, zero illegal persists, per-sequence audit completeness |
+| T-3 kill -9 drills | PASS — (a) intent executed exactly once post-recovery, replay verbatim, no resurrection; (b) clean rollback, retry succeeds, single audit row (drills-g050.sh 8/8) |
+| Cancel storm | PASS — 50 concurrent cancels → one 200 / forty-nine 409 / one audit row |
+| Idempotent replay | PASS — byte-identical stored responses across all endpoints; same-key concurrent duplicates execute once |
+| Audit completeness | PASS — reconciliation query zero mismatches for FSM-era statuses |
+| ADRs | ADR-013 (constraint AND guard AND data table), ADR-014 (intent/recovery + jqwik decision) |
+
+Suite: **27 unit + 31 IT green** (`mvn clean verify`). Clean-room: seed exact
+(10k/2k/3k/50k) + full suite green + drills 8/8.
+
+## Failures (all logged before fixes)
+
+F-050-01 HttpStatusCode cast (repeat of F-003) · F-050-02 localhost→::1
+BindException in forked JVMs (env) · F-050-03 tests ignoring own contract
+table · F-050-04 jqwik engine broken under Boot BOM (dep drift) · F-050-05
+orphaned drill JVM on port (env) · F-050-06 recovery runner aborted dead-DB
+boot (regression caught by guide 000's readiness test) · F-050-07 FK ripple +
+RateLimitIT timing drift · F-050-08 stale IDE-compiled classes (env) ·
+F-050-09 burst pacing lost to refill (F-020-05 class, 3rd occurrence) ·
+F-050-10 HttpClient5 honored our Retry-After and retried away the 429s.
+
+Classification: 5 implementation mistakes, 4 environment/tooling, 1 dep
+drift. **Zero guide errors this run** — but three pre-registered ambiguities
+materialized exactly as predicted (A-501 vocabulary collision → V4 migration;
+A-502 initial state REQUESTED→MATCHING; A-503 SYSTEM-cancel rejection).
+
+## Remaining limitations
+
+1. Effects are at-most-once across crash+recovery until guide 070 upgrades the
+   claim into a transactional outbox (documented in ADR-014).
+2. Property test is service-level (not HTTP): rate limiter and wire-format
+   concerns are covered by the smaller IT set instead (A-506).
+3. assign() does not drive driver-side state (A-505); reservation layer keeps
+   that ownership until a later guide contracts the join.
+4. Host noise persists (shared laptop); drills now defend themselves against
+   orphaned port-squatters (F-050-05).
+
+## Verdict
+
+Guide 050: **CLEAN** (zero guide-caused failures). The contract table is
+precise enough that every failure this run was implementer/environment-caused
+— the strongest guide of the six so far. The forcing problem does its job:
+both T-2 and T-3 gates are genuinely load-bearing, and the DB-trigger backstop
+(ADR-013 "both") is what makes the FSM survivable against non-app writers.

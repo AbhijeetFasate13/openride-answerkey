@@ -265,3 +265,35 @@ self-match kills your shell (F-040-15).
 
 Queue: **050 Trip FSM next** (property-based testing framework choice needed)
 → 060 Kafka → 070 Outbox → … NEVER push answerkey.
+
+### Session 7 — 2026-08-24 (guide 050 CLOSED — clean-room PASS)
+
+Guide 050 (Trip FSM) validated end-to-end, all phases:
+- ORIGINAL pinned (b41e2792…); PROTOCOL_NOTES_050 pre-registered A-501…A-510
+- V4 migration: contracted 10-state vocabulary (legacy ASSIGNED→DRIVER_ASSIGNED),
+  trip_transitions + idempotency_keys + pending_intents + intent_effects,
+  DB-level transition trigger (ADR-013 "constraint AND guard AND data table")
+- Single transit() entry point; source-law test proves no other status writer;
+  g040's accept/expire/create refactored through transit (A-510)
+- Idempotency store: single-tx latch+record, concurrent-duplicate wait,
+  422 on key/body mismatch (A-504), SYSTEM-cancel rejected 400 (A-503)
+- Intents: in-tx record → afterCommit executor → intent_effects exactly-once
+  claim → startup recovery (skips gracefully when DB down, F-050-06)
+- Gates: T-2 property PASS (10k sequences / 9,474 applied / zero illegal);
+  T-3 drills 8/8 (exact-once recovery + no-resurrect + mid-tx rollback);
+  cancel storm 1×200/49×409; suite 27 unit + 31 IT green
+- Failures F-050-01..10 logged before fixes (5 impl, 4 env, 1 dep drift,
+  ZERO guide errors — cleanest guide so far)
+- Clean-room cr050 PASS: seed exact + full suite + drills 8/8
+- SYNC executed: openride guide 050 field reports ALL 10 ids (commit 85a7890)
+- ADRs 013/014 filed · workspace docs/invariants/INVARIANTS.md created with
+  T-1/T-2/T-3 ACTIVE
+
+KEY LESSONS: localhost→::1 resolution broke forked-JVM clients AND container
+JDBC (pin 127.0.0.1 everywhere); HttpClient5 honors Retry-After and retries
+429s away (rate-limit tests need a non-retrying client); orphaned JVMs squatting
+drill ports must be lsof-killed per boot; jqwik unusable under Boot BOM (seeded
+hand-rolled generator instead).
+
+Queue: **060 Kafka next** (Testcontainers kafka; ordering/rebalance drills)
+→ 070 Outbox → 080 Payments → … NEVER push answerkey.
