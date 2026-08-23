@@ -457,3 +457,31 @@ TTL verified: pos hash persists ~90s (ttl=31 observed after ~60s elapsed).
 - **Lesson:** two vocabularies (wire contract vs storage contract) is exactly the
   kind of seam where literals silently diverge — assert through ONE mapping.
 - **Verification:** full suite green incl. both realtime IT classes.
+
+## F-030-05 — 10k ladder caps at exactly 8192 conns (Tomcat maxConnections default)
+
+- **Guide section/step:** §4 task 7/8 ("calibrate to 10k on your hardware"; gate
+  10k conns).
+- **What happened:** every connect wave topped out at EXACTLY 8192 successful
+  handshakes regardless of retries — Tomcat's default
+  `server.tomcat.max-connections=8192`. Earlier near-misses of 9900/10000 were
+  client-side pacing artifacts masking the real ceiling.
+- **Classification:** Implementation gap (mine): the guide's scaffold never set
+  connector limits and its contract requires 10k; calibration IS task 7's purpose.
+- **Minimal correction:** `server.tomcat.max-connections: 20000`,
+  `accept-count: 1000`; rig rewritten to top-up waves until N SUCCESSFUL
+  connections (attempt-counting rigs hide shortfalls).
+- **Verification:** ws_connections_active reaches 10000 during rung 10k.
+## F-030-06 — Nearby p99 31.8ms > 20ms gate: per-candidate N+1 Redis reads
+
+- **Guide section/step:** §3 non-functional (nearby read p99 ≤ 20ms) exercised
+  under concurrent ingest (5k conns @ 2 msg/s) + 300 sequential REST reads.
+- **What happened:** nearby p50 = 0.8ms but p99 = 31.8ms. Cause: controller ran
+  GEOSEARCH then fetched each candidate's pos hash SEQUENTIALLY (up to 50
+  HGETALL roundtrips per request); under concurrent write pressure the tail
+  compounds. Same failure class as F-010-06: the guide's own gate catching an
+  implementation flaw — validation working as intended.
+- **Classification:** Implementation/design flaw (mine).
+- **Minimal correction:** batch all candidate hash fetches into ONE pipelined
+  Redis call (executePipelined), preserving GEOSEARCH ordering.
+- **Verification:** re-run probe → nearby p99 within gate.

@@ -1,0 +1,55 @@
+== rung1k pre 2026-08-23T09:18:26Z
+== rung1k pre 2026-08-23T09:19:11Z
+{"name":"location_frames_in_total","measurements":[{"statistic":"COUNT","value":0.0}],"availableTags":[]}
+{"name":"location_frames_dropped_total","measurements":[{"statistic":"COUNT","value":0.0}],"availableTags":[{"tag":"reason","values":["invalid","stale_ts","overflow"]}]}
+{"name":"ws_connections_active","measurements":[{"statistic":"VALUE","value":0.0}],"availableTags":[]}
+{"name":"ingest_latency_seconds","description":"frame parse-entry to readable-by-nearby","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":0.0},{"statistic":"TOTAL_TIME","value":0.0},{"statistic":"MAX","value":0.0}],"availableTags":[]}
+{"name":"nearby_read_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":0.0},{"statistic":"TOTAL_TIME","value":0.0},{"statistic":"MAX","value":0.0}],"availableTags":[]}
+{"name":"redis_write_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":0.0},{"statistic":"TOTAL_TIME","value":0.0},{"statistic":"MAX","value":0.0}],"availableTags":[]}
+heap: total used
+fds: 56
+== rung1k post 2026-08-23T09:20:18Z
+{"name":"location_frames_in_total","measurements":[{"statistic":"COUNT","value":61000.0}],"availableTags":[]}
+{"name":"location_frames_dropped_total","measurements":[{"statistic":"COUNT","value":0.0}],"availableTags":[{"tag":"reason","values":["invalid","stale_ts","overflow"]}]}
+{"name":"ws_connections_active","measurements":[{"statistic":"VALUE","value":0.0}],"availableTags":[]}
+{"name":"ingest_latency_seconds","description":"frame parse-entry to readable-by-nearby","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":61000.0},{"statistic":"TOTAL_TIME","value":437.710051195},{"statistic":"MAX","value":0.363870458}],"availableTags":[]}
+{"name":"nearby_read_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":0.0},{"statistic":"TOTAL_TIME","value":0.0},{"statistic":"MAX","value":0.0}],"availableTags":[]}
+{"name":"redis_write_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":61000.0},{"statistic":"TOTAL_TIME","value":7.827115467},{"statistic":"MAX","value":0.243561}],"availableTags":[]}
+heap: total used
+fds: 87
+== rung5k pre 2026-08-23T09:20:18Z
+{"name":"location_frames_in_total","measurements":[{"statistic":"COUNT","value":61000.0}],"availableTags":[]}
+{"name":"location_frames_dropped_total","measurements":[{"statistic":"COUNT","value":0.0}],"availableTags":[{"tag":"reason","values":["invalid","stale_ts","overflow"]}]}
+{"name":"ws_connections_active","measurements":[{"statistic":"VALUE","value":0.0}],"availableTags":[]}
+{"name":"ingest_latency_seconds","description":"frame parse-entry to readable-by-nearby","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":61000.0},{"statistic":"TOTAL_TIME","value":437.710051195},{"statistic":"MAX","value":0.363870458}],"availableTags":[]}
+{"name":"nearby_read_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":0.0},{"statistic":"TOTAL_TIME","value":0.0},{"statistic":"MAX","value":0.0}],"availableTags":[]}
+{"name":"redis_write_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":61000.0},{"statistic":"TOTAL_TIME","value":7.827115467},{"statistic":"MAX","value":0.243561}],"availableTags":[]}
+heap: total used
+fds: 87
+== rung5k post 2026-08-23T09:22:24Z
+{"name":"location_frames_in_total","measurements":[{"statistic":"COUNT","value":666000.0}],"availableTags":[]}
+{"name":"location_frames_dropped_total","measurements":[{"statistic":"COUNT","value":0.0}],"availableTags":[{"tag":"reason","values":["invalid","stale_ts","overflow"]}]}
+{"name":"ws_connections_active","measurements":[{"statistic":"VALUE","value":0.0}],"availableTags":[]}
+{"name":"ingest_latency_seconds","description":"frame parse-entry to readable-by-nearby","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":666000.0},{"statistic":"TOTAL_TIME","value":15961.90509751},{"statistic":"MAX","value":0.14716025}],"availableTags":[]}
+{"name":"nearby_read_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":0.0},{"statistic":"TOTAL_TIME","value":0.0},{"statistic":"MAX","value":0.0}],"availableTags":[]}
+{"name":"redis_write_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":666000.0},{"statistic":"TOTAL_TIME","value":63.27439614},{"statistic":"MAX","value":0.014945875}],"availableTags":[]}
+heap: total used
+fds: 87
+== rung10k pre 2026-08-23T09:22:25Z
+{"name":"location_frames_in_total","measurements":[{"statistic":"COUNT","value":666000.0}],"availableTags":[]}
+{"name":"location_frames_dropped_total","measurements":[{"statistic":"COUNT","value":0.0}],"availableTags":[{"tag":"reason","values":["invalid","stale_ts","overflow"]}]}
+{"name":"ws_connections_active","measurements":[{"statistic":"VALUE","value":0.0}],"availableTags":[]}
+{"name":"ingest_latency_seconds","description":"frame parse-entry to readable-by-nearby","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":666000.0},{"statistic":"TOTAL_TIME","value":15961.90509751},{"statistic":"MAX","value":0.14716025}],"availableTags":[]}
+{"name":"nearby_read_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":0.0},{"statistic":"TOTAL_TIME","value":0.0},{"statistic":"MAX","value":0.0}],"availableTags":[]}
+{"name":"redis_write_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":666000.0},{"statistic":"TOTAL_TIME","value":63.27439614},{"statistic":"MAX","value":0.014945875}],"availableTags":[]}
+heap: total used
+fds: 87
+== rung10k post 2026-08-23T09:50:36Z
+{"name":"location_frames_in_total","measurements":[{"statistic":"COUNT","value":6007929.0}],"availableTags":[]}
+{"name":"location_frames_dropped_total","measurements":[{"statistic":"COUNT","value":0.0}],"availableTags":[{"tag":"reason","values":["invalid","stale_ts","overflow"]}]}
+{"name":"ws_connections_active","measurements":[{"statistic":"VALUE","value":0.0}],"availableTags":[]}
+{"name":"ingest_latency_seconds","description":"frame parse-entry to readable-by-nearby","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":6007929.0},{"statistic":"TOTAL_TIME","value":558545.665787989},{"statistic":"MAX","value":0.307715583}],"availableTags":[]}
+{"name":"nearby_read_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":0.0},{"statistic":"TOTAL_TIME","value":0.0},{"statistic":"MAX","value":0.0}],"availableTags":[]}
+{"name":"redis_write_latency_seconds","baseUnit":"seconds","measurements":[{"statistic":"COUNT","value":6007929.0},{"statistic":"TOTAL_TIME","value":544.749399516},{"statistic":"MAX","value":0.044459833}],"availableTags":[]}
+heap: total used
+fds:       87

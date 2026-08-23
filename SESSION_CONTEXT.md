@@ -52,10 +52,21 @@ workspace/             the reference implementation ("answer key")
    F-0NN-xx, extend ANNOTATED_GUIDE (one file per guide or one combined — pick and
    stay consistent), append a dated section here at session end.
 3. Student workspace per guide lives under workspace/ (continue same repo; commit
-   after each gate milestone). Never modify files under the openride product repo as
-   part of validation.
+   after each gate milestone). The openride product repo is modified in EXACTLY ONE
+   way (see rule 6): appending Field-reports sections to its guides. Never touch any
+   other openride file as part of validation.
 4. NEVER push openride-answerkey. NEVER edit ORIGINAL_GUIDE*.
 5. If uncertain whether guide-bug or own-mistake: record uncertainty explicitly.
+6. **Field-report protocol (mandatory, every guide, every session):** when a guide's
+   validation closes, append a "Field reports (from real builds)" section to
+   `~/Desktop/openride/docs/guides/<nnn>*.md` — one `### F-<id>: <symptom headline>`
+   entry per FAILURE_LOG failure, with escalating spoiler-safe hints inside
+   `<details><summary>Hint N</summary>` blocks (concept → mechanism → concrete
+   direction) and a `Last resort: answer key <exact path>` pointer. IDs must match
+   FAILURE_LOG verbatim. Full format spec lives in openride AGENTS.md
+   ("Validation-hint protocol"). Rationale: the learner replays each guide and hits
+   the same failures; hints let them fail→realize→internalize→retry incrementally
+   without spoilers. Guides 000/010/020/030 are done — continue the pattern for 040+.
 
 ## Environment facts
 

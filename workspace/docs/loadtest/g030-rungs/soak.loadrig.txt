@@ -1,0 +1,1 @@
+connected=5000 in 7299ms; pumping ~5000 msg/s for 1800s

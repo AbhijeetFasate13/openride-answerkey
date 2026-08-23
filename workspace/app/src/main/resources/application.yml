@@ -1,5 +1,8 @@
 server:
   shutdown: graceful
+  tomcat:
+    max-connections: 20000
+    accept-count: 1000
 
 spring:
   threads:
@@ -24,6 +27,12 @@ logging:
       console: logstash
 
 management:
+  metrics:
+    distribution:
+      percentiles:
+        ingest_latency_seconds: [0.5, 0.95, 0.99]
+        nearby_read_latency_seconds: [0.5, 0.95, 0.99]
+        redis_write_latency_seconds: [0.5, 0.95, 0.99]
   endpoints:
     web:
       exposure:

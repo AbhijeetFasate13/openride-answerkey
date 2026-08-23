@@ -57,22 +57,44 @@ public class NearbyController {
                 .sortAscending()
                 .limit(limit * 3));
 
-    List<NearbyDriver> out = new ArrayList<>();
-    long now = System.currentTimeMillis();
+    List<UUID> candidateIds = new ArrayList<>();
     if (results != null) {
       for (var r : results) {
-        UUID driverId = UUID.fromString(r.getContent().getName());
-        Map<String, String> pos = store.readHash(driverId); // null ⇒ TTL-expired ghost
-        if (pos == null) continue;
-        if (!"1".equals(pos.get("avail"))) continue; // available drivers only
-        long lastSeen = Long.parseLong(pos.get("ts"));
-        out.add(new NearbyDriver(driverId.toString(),
-            Double.parseDouble(pos.get("lat")), Double.parseDouble(pos.get("lng")),
-            pos.getOrDefault("type", ""), Math.max(0, now - lastSeen)));
-        if (out.size() >= limit) break;
+        try {
+          candidateIds.add(UUID.fromString(r.getContent().getName()));
+        } catch (IllegalArgumentException ignored) {
+        }
       }
+    }
+
+    // one pipelined roundtrip for ALL candidates (F-030-06: no N+1)
+    List<Object> hashes = redis.executePipelined(
+        (org.springframework.data.redis.core.RedisCallback<Object>) conn -> {
+          for (UUID id : candidateIds) {
+            conn.hashCommands().hGetAll(("pos:" + id).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          }
+          return null;
+        });
+
+    List<NearbyDriver> out = new ArrayList<>();
+    long now = System.currentTimeMillis();
+    for (int i = 0; i < candidateIds.size() && out.size() < limit; i++) {
+      @SuppressWarnings("unchecked")
+      Map<Object, Object> pos = (Map<Object, Object>) hashes.get(i);
+      if (pos == null || pos.isEmpty() || !pos.containsKey("ts")) continue; // TTL ghost
+      if (!"1".equals(str(pos.get("avail")))) continue; // available drivers only
+      UUID driverId = candidateIds.get(i);
+      long lastSeen = Long.parseLong(str(pos.get("ts")));
+      out.add(new NearbyDriver(driverId.toString(),
+          Double.parseDouble(str(pos.get("lat"))),
+          Double.parseDouble(str(pos.get("lng"))),
+          str(pos.getOrDefault("type", "")), Math.max(0, now - lastSeen)));
     }
     readLatency.record(System.nanoTime() - t0, TimeUnit.NANOSECONDS);
     return out;
+  }
+
+  private static String str(Object o) {
+    return o == null ? null : o.toString();
   }
 }

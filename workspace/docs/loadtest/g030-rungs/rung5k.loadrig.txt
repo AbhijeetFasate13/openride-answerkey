@@ -1,0 +1,2 @@
+connected=5000 in 808ms; pumping ~5000 msg/s for 120s
+RESULT sent=605000 acks=590000 target=600000
