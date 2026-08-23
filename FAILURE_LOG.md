@@ -379,3 +379,21 @@ Fix: correct the import. Verification: compile green.
 - **Minimal correction:** `COMPOSE := docker compose -p compose -f deploy/compose/dev.yml`;
   scripts keep working regardless of ambient env.
 - **Verification:** make up brings up compose-* containers even with hostile env.
+## F-030-01 — Spike echo-client omitted line terminator; both servers "hung"
+
+- **Guide section/step:** §4 task 1 concurrency-model spike harness (client is my
+  own tooling; guide prescribes none).
+- **What was expected:** 1k-conn echo run completes; RSS + RTT recorded.
+- **Actually happened:** every run hung indefinitely on BOTH server variants
+  (virtual-thread AND Reactor Netty) while nc and a minimal one-shot probe echoed
+  fine. jcmd JSON dump showed the worker VT parked in `NioSocketImpl.read` forever.
+  Wire capture via `nc -l` proved the client transmits 99 'x' bytes with NO '\n'.
+  Root cause: `payload = new String(payloadBytes, 0, 99)` EXCLUDES index 99 where
+  the terminator lives, and the send loop never wrote one — server readLine blocks,
+  client readLine blocks: symmetric deadlock masquerading as "server bug".
+- **Classification:** Implementation mistake (spike harness).
+- **Minimal correction:** include the terminator in the payload string (take 100).
+- **Lesson:** when two independent servers hang identically, suspect the common
+  client BEFORE the servers; a 6-byte netcat probe isolates protocol vs transport
+  in seconds.
+- **Verification:** wire capture shows trailing \n; both variants complete.

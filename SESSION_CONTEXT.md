@@ -176,3 +176,23 @@ Environment incidents this session:
 State for next session: guide 020 FULLY closed. Queue: **030 Realtime next**
 (biggest lift so far — WS rig + concurrency-model spike REQUIRED data artifact),
 then 040 matching → 050 trip FSM → 060 Kafka … cr020 clone can be deleted or kept.
+
+### Tooling decision — AWS emulation (recorded 2026-08-23, applies to 085+ phases)
+
+If any later guide phase introduces AWS-dependent infrastructure (S3-style storage,
+SQS/SNS, Secrets Manager, Step Functions, …), use **MiniStack** (`ministackorg/ministack`,
+MIT, https://ministack.org/docs/) as the local emulator — 85 service modules + CFN engine.
+
+- Java integration via official Testcontainers module `org.ministack:testcontainers-ministack`
+  (pin 0.1.5 / image tag 1.4.21) → `MiniStackContainer`, same pattern as our
+  Postgres/Redis IT containers. Default creds test/test, region us-east-1;
+  use `forcePathStyle(true)` for S3.
+- Adopt at the FIRST phase that consumes an AWS service — not retroactively.
+  Phases 000–020 have zero AWS surface; nothing to emulate there.
+- Before trusting an operation in a gate test, check https://ministack.org/docs/limitations
+  (stored-but-not-dispatched gaps exist per service).
+- `withRealInfrastructure()` mounts the host Docker socket into the container —
+  acceptable on a dev machine, do NOT enable on shared CI runners.
+- Repo cloned at ~/Desktop/ministack for reference (upstream, unrelated to answer-key).
+- ⚠️ NAME COLLISION: queue line "K8s ministack (k3d)" below refers to a lightweight
+  Kubernetes stack — UNRELATED to this MiniStack AWS emulator. Do not conflate.
