@@ -47,3 +47,8 @@ realtime:
   queue-capacity: 100000
   writers: 4
   ping-interval-seconds: 15
+
+matching:
+  strategy: S1
+  offer-timeout-seconds: 15
+  lease-millis: 15000

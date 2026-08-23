@@ -19,7 +19,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class AbstractIntegrationTest {
 
-  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+  static final PostgreSQLContainer<?> POSTGRES =
+      new PostgreSQLContainer<>("postgres:16-alpine")
+          .withCommand("postgres -c max_connections=400");
 
   static {
     POSTGRES.start();
@@ -35,7 +37,7 @@ public abstract class AbstractIntegrationTest {
 
   @Autowired public TestRestTemplate rest;
 
-  UUID createRider(String email) {
+  public UUID createRider(String email) {
     String phone = "+919" + String.format("%09d", Math.abs(email.hashCode()) % 1_000_000_000);
     var body =
         "{\"email\":\"" + email + "\",\"phone\":\"" + phone + "\",\"name\":\"Rider " + email + "\"}";

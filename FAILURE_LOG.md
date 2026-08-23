@@ -498,3 +498,110 @@ TTL verified: pos hash persists ~90s (ttl=31 observed after ~60s elapsed).
 - **Minimal correction:** guard the container bean with
   `@ConditionalOnWebApplication(type = SERVLET)`.
 - **Verification:** make seed green in clean room; full mvn verify green.
+
+## F-040-01 — "Known cell" unit-test literal fails against the real library
+
+- **Guide section/step:** §4 task 1 ("unit tests for cell/ring math; Check: known
+  lat/lng → expected cell"). Test is my own; guide prescribes no literals.
+- **What was expected:** `latLngToCell(37.775938728941755, -122.4395422914775, 9)`
+  equals `"89283082873ffff"` (a value I recalled as the documented H3 example).
+- **Actually happened:** library returns `"892830829d7ffff"`. My ground truth was
+  unverified memory, not a source.
+- **Classification:** Implementation mistake (test authoring) — using a remembered
+  constant as an oracle.
+- **Planned correction:** cross-check against an INDEPENDENT H3 implementation
+  (python `h3` package); pin whichever literal both implementations agree on;
+  if they disagree, that's a real bug worth escalating.
+- **Verification:** agreement between two independent bindings on the same input.
+
+**F-040-01 follow-up:** python `h3` package (independent C binding) returns
+`892830829d7ffff` for the same input — both implementations agree; test literal
+replaced with the cross-verified value. All 4 CellGridTest tests green.
+Environment note: JDK 25 emits "restricted method" WARNING from H3CoreLoader
+native load — harmless today, will need `--enable-native-access=ALL-UNNAMED`
+when JDK blocks by default.
+
+## F-040-02 — Rating bucket() floors 4.55 to the 4.50 bucket (floating-point)
+
+- **Guide section/step:** §3 scoring contract "driver rating (tiebreak ≤ 0.05)"
+  implemented via A-414 bucket interpretation; test is mine.
+- **What was expected:** bucket(4.55) == 4.55.
+- **Actually happened:** `Math.floor(4.55/0.05)*0.05` → 4.5, because 4.55/0.05 is
+  90.99999999999999 in IEEE754. Any rating exactly ON a bucket boundary could
+  quantize DOWN into the previous bucket, silently changing tiebreak outcomes.
+- **Classification:** Implementation mistake (caught by my own deterministic-
+  tiebreak unit test — validation working as intended).
+- **Minimal correction:** add epsilon before flooring:
+  `Math.floor(rating/0.05 + 1e-9)*0.05`.
+- **Verification:** ScorerTest.bucketQuantizesDownTo005Grid green.
+
+## F-040-03 — Tiebreak tests used asymmetric points; distance decided, not rating
+
+- **Guide section/step:** §3 scoring / task 3 check ("deterministic tie-break
+  test") — test authoring mine.
+- **What was expected:** north/south mirrored candidates get equal haversine
+  distance so the rating tiebreak path is exercised deterministically.
+- **Actually happened:** test passed initially, then FAILED on rerun with the
+  wrong winner chosen. Root cause: haversine's `cos(pickupLat)*cos(candidateLat)`
+  term differs when candidates sit at different LATITUDES — ±0.001° latitude
+  mirroring produces distances equal only mathematically, not in IEEE754. The
+  comparator therefore decided on distance, and which side is "closer" flipped
+  with rounding. Same latent flaw existed in BOTH tiebreak tests (one had been
+  passing by coincidence).
+- **Classification:** Implementation mistake (test design).
+- **Minimal correction:** mirror across LONGITUDE through the pickup (same
+  latitude, ±δ longitude): every term of the formula becomes bit-identical,
+  forcing exact distance equality so the rating/id tiebreak path is genuinely
+  under test.
+- **Lesson:** a tiebreak test must FORCE the tie exactly; approximate symmetry
+  tests the epsilon, not the tiebreak.
+- **Verification:** ScorerTest fully green across repeated runs.
+
+## F-040-04 — Re-declared @SpringBootTest silently downgraded tests to MOCK
+web environment
+
+- **Guide section/step:** §4 task 7 contention harness — test authoring mine;
+  guide prescribes neither harness mechanism nor Spring wiring.
+- **What was expected:** four strategy-specific contexts booting like every other
+  IT (real Tomcat on a random port).
+- **Actually happened:** every ContentionHarnessIT nested class failed at boot:
+  `Error creating bean 'wsContainer': Attribute
+  'jakarta.websocket.server.ServerContainer' not found in ServletContext`.
+  Root cause chain took a while to pin down because HealthEndpointIT passed
+  while structurally similar probes failed:
+  1. My nested classes declared `@SpringBootTest(properties=…)` WITHOUT
+     `webEnvironment`. `webEnvironment` DEFAULTS TO MOCK.
+  2. Base class AbstractIntegrationTest declares RANDOM_PORT, but an annotation
+     ON THE SUBCLASS REPLACES the meta-annotation lookup entirely.
+  3. MOCK env ⇒ no real Tomcat ⇒ WsSci never runs ⇒ no ServerContainer attribute
+     ⇒ wsContainer (guarded only by @ConditionalOnWebApplication(SERVLET), and
+     MOCK counts as SERVLET!) explodes at init.
+- **Bisect trail:** property removal ✗ · autowire removal ✗ · package move ✗ ·
+  clean rebuild ✗ · @EnableScheduling removal ✗ · annotation inheritance ✓.
+- **Classification:** Implementation mistake ×2 (annotation misuse; and the
+  g030-era guard @ConditionalOnWebApplication(type=SERVLET) does not protect
+  against MOCK servlet contexts — worth remembering).
+- **Minimal correction:** nested classes declare
+  `@SpringBootTest(webEnvironment = RANDOM_PORT, properties = …)`.
+- **Verification:** ProbeCommonIT green without own annotation AND with explicit
+  RANDOM_PORT; harness rerun next.
+
+## F-040-05 — Harness pool sizing vs shared Testcontainers PG max_connections
+
+- **Guide section/step:** §4 task 7/8 contention harness + benchmark — my
+  harness infrastructure, guide silent on load-gen resource budgets.
+- **What happened:** two-stage failure while making the harness honest:
+  (a) With Hikari at default 16 connections, 100 concurrent riders queued on the
+  POOL, polluting the guide's "<100ms loser rejection" gate (losers waited
+  103–151ms on getConnection, not on reservation logic).
+  (b) Raising Hikari to 128/context fixed (a) but blew up later strategy
+  contexts: all four share AbstractIntegrationTest's single static PostgreSQL
+  container (default max_connections=100) → `FATAL: sorry, too many clients
+  already` at Flyway init of the next context.
+- **Classification:** Implementation mistake (harness resource budgeting),
+  environment constraint interaction. T-1 itself was NEVER violated in any run —
+  both failures are measurement-infrastructure issues.
+- **Minimal correction:** start the shared container with
+  `postgres -c max_connections=400`; harness pools sized so 4 cached contexts ×
+  pool ≤ 400 (64 each); slow-attempt logging added for future diagnosis.
+- **Verification:** all four strategy harnesses green back-to-back in one JVM.
