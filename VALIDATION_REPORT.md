@@ -137,3 +137,57 @@ Guide 000: **usable, with two pre-seeded traps worth defusing via the annotated
 version.** Recommended guide edits (for the maintainer's own pass): fix task 8/gate
 sequencing (root pom), rewrite the JSON-log check, fix `make up --wait`, add one
 sentence on test wiring, state the DB config expectation.
+
+---
+
+# Validation Run 2 — Guide 010 (Modular Monolith Foundations)
+
+Date: 2026-08-23 · Original: ORIGINAL_GUIDE_010.md (SHA256-pinned, unchanged)
+
+## Executive summary
+
+**The guide's contracts are buildable and its gates are meaningful — the load gate
+even caught a real flaw in the guide's own schema.** All nine objectively-testable
+claims verified; 19 tests green; clean-room clone passed end-to-end. But validation
+surfaced **2 guide errors, 1 guide design flaw, and a systematically reproducible
+migration deadlock** that would each cost a learner hours.
+
+## Findings summary (full detail in FAILURE_LOG F-010-01…08)
+
+| ID | Class | Essence |
+|---|---|---|
+| F-010-01 | Missing instruction | Enabling Flyway breaks Guide-000's DB-less tests; no compat note given |
+| F-010-02 | **Guide error** | Contract mandates CITEXT; extension creation never instructed (`42704`) |
+| F-010-03 | Impl mistake (mine) | TC container restart remaps ports — recovery assert moved to stable-port drill |
+| F-010-04 | Impl mistake (mine) | Epoch-millis cursor tokens truncate microseconds → empty pages on bulk data |
+| F-010-05 | Guide gap | Migrations meet dirty dev DBs: `baselineOnMigrate` dilemma unstated |
+| F-010-06 | **Guide design flaw** | Contracted indexes cannot serve contracted list endpoint: seq-scan+heapsort over ~80k rows at 400/s → med 296ms; fixed by V2 `(requested_at DESC,id DESC)` → p99 **1.23ms** |
+| F-010-07→08 | Design problem + ops lesson | `CREATE INDEX CONCURRENTLY` inside boot-time Flyway deadlocks against Flyway's own validate connection — reproduced TWICE on fresh DBs; plus orphaned-JVM advisory-lock queue recovery |
+
+## Failure statistics
+
+Total 8 · guide-caused 4 (F-01,F-02,F-05,F-06) · impl mistakes 2 (F-03,F-04) ·
+systematic design+ops 2 (F-07/08) · security issues 0
+
+## Critical for new developers
+
+1. F-010-02 (CITEXT) — hard stop at task 1
+2. F-010-06 (missing sort index) — gate unachievable without schema change
+3. F-010-08 (CIC deadlock) — mysterious multi-minute hangs with misleading symptoms
+
+## Evidence highlights
+
+- Load iteration table incl. failed hypotheses: docs/loadtest/BASELINE.md
+- Index labs (0.022ms vs 6.7ms; 0.096ms vs 1.748ms): docs/index-lab/
+- Concurrency gate: 20 rounds × double-cancel → exactly one winner, deterministic
+- Deep-page: 10ms first page → 1ms at depth ~1000 (keyset flatness proven)
+- Drill: 113 committed / 9 outage-failures / ~15s recovery / integrity clean
+- Clean-room: fresh clone → test suite green → seed → drill ALL PASS
+
+## Remaining limitations
+
+1. Remote CI still unverifiable (no-push constraint)
+2. Clean room shares warm ~/.m2 (cold-cache fetch not exercised)
+3. Load co-location (generator+SUT one laptop) — absolute numbers are machine-
+   relative; the *iteration deltas* carry the signal
+4. Guides 020–140 remain queued (SESSION_CONTEXT.md)

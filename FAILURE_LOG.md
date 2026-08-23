@@ -265,3 +265,24 @@ Recorded per protocol rule 7 (never hide recovery).
   generations across a CIC migration (stop old fully first); if blocked, inspect
   pg_stat_activity and terminate the stale backend.
 - **Verification:** clean restart boots immediately; V2 present; readyz 200.
+
+## F-010-08 — CIC-in-boot-migration deadlock is SYSTEMATIC (F-010-07 corrected) + orphaned-JVM advisory-lock queue
+
+- **Correction to F-010-07:** the "one-off" conclusion was wrong. Reproduced
+  systematically: on a FRESH database, Boot→Flyway holds a validation connection
+  open in a transaction (`SELECT count(*) FROM pg_namespace …`, idle-in-tx) while
+  executing V2's `CREATE INDEX CONCURRENTLY` on a second connection → CIC waits
+  forever on the sibling snapshot. It only *appeared* intermittent because later
+  restarts had V2 already applied (no CIC, no block).
+- **Compounding failure:** bash-timeout kills orphaned the blocked `java -jar --seed`
+  JVMs; each new attempt queued behind Flyway's PostgreSQL advisory lock
+  (`Number of retries exceeded while attempting to acquire PostgreSQL advisory lock`),
+  so recovery required killing stray JVMs, not just DB sessions.
+- **Classification:** Architecture/design problem (my V2 used CONCURRENTLY inside
+  boot-time migrations) + environment/tooling lesson (orphaned children under shell
+  timeouts).
+- **Minimal correction:** V2 uses plain `CREATE INDEX IF NOT EXISTS` (correct at dev
+  scale; production CIC becomes an ops-runbook action, noted in ADR-004's successor
+  concerns); always `pkill -9` stray seed JVMs before retrying; seeder left as-is.
+- **Verification:** fresh DB → make seed completes; suite green; no lock waits in
+  pg_stat_activity.

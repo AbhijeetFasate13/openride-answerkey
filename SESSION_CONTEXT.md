@@ -84,3 +84,15 @@ name "compose" (containers compose-postgres-1 / compose-redis-1).
 - Created validation repo; validated Guide 000 through ALL 11 phases; deliverables
   complete; clean-room PASS; 6 failures logged (3 guide-caused). Committed through
   "final: report+context" (see git log).
+
+### Session 2 — 2026-08-23
+- Validated Guide 010 end-to-end (all phases). 8 failures logged (F-010-01..08),
+  4 guide-caused incl. F-010-06 design flaw caught by the guide's own load gate.
+- Reference implementation now: 4 modules + common, V1/V2 migrations, ArchUnit law,
+  seeder (make seed), k6 baseline scripts, verify-guide010.sh drill, ADRs 002–005,
+  ANNOTATED_GUIDE_010.md, report Run-2 section.
+- Environment additions: k6 installed via brew. Dev DB seeded (50k trips).
+- KEY LESSON for next sessions: never put CREATE INDEX CONCURRENTLY in boot-time
+  Flyway migrations (self-deadlock, F-010-08); when bash-tool commands time out,
+  hunt orphaned child JVMs before retrying.
+- Queue: 020 next (caching) → 030 realtime (needs WS rig) → 040 matching…
