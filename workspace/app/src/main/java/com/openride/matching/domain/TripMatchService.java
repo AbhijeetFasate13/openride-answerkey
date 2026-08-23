@@ -3,6 +3,7 @@ package com.openride.matching.domain;
 import com.openride.matching.infra.TripDao;
 import com.openride.matching.infra.TripDao.TripRow;
 import com.openride.matching.reservation.ReservationStrategy;
+import com.openride.realtime.infra.LocationStore;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -32,42 +33,68 @@ public class TripMatchService {
   private final CandidateGenerator generator;
   private final Scorer scorer;
   private final ReservationStrategy strategy;
+  private final LocationStore locationStore;
   private final long offerTimeoutSeconds;
 
   /** tripId → remaining scored candidates, in order. */
   private final Map<UUID, List<Scorer.Scored>> pendingCandidates = new HashMap<>();
 
   public TripMatchService(TripDao trips, CandidateGenerator generator, Scorer scorer,
-      ReservationStrategy strategy,
+      ReservationStrategy strategy, LocationStore locationStore,
       @Value("${matching.offer-timeout-seconds:15}") long offerTimeoutSeconds) {
     this.trips = trips;
     this.generator = generator;
     this.scorer = scorer;
     this.strategy = strategy;
+    this.locationStore = locationStore;
     this.offerTimeoutSeconds = offerTimeoutSeconds;
+  }
+
+  /** Hot state must agree with Postgres or candidates lie (F-040-10). */
+  private void markHot(UUID driverId, boolean available) {
+    try {
+      locationStore.setAvailability(driverId, available);
+    } catch (RuntimeException e) {
+      log.warn("hot-state availability flip failed for {}: {}", driverId, e.toString());
+    }
   }
 
   public record CreateResult(UUID tripId, String status, UUID offeredDriverId) {}
 
   public CreateResult create(UUID riderId, double pickupLat, double pickupLng,
       double dropoffLat, double dropoffLng, String vehicleType) {
-    if (!trips.riderExists(riderId)) {
+    UUID tripId = UUID.randomUUID();
+    try {
+      trips.insertMatched(tripId, riderId, pickupLat, pickupLng, dropoffLat, dropoffLng,
+          vehicleType);
+    } catch (org.springframework.dao.DataIntegrityViolationException e) {
+      // FK to users failed == unknown rider; saves a SELECT round-trip per create
       throw new com.openride.common.problems.UnprocessableEntityException("unknown rider");
     }
-    UUID tripId = UUID.randomUUID();
-    trips.insertMatched(tripId, riderId, pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType);
 
     var candidates = generator.generate(pickupLat, pickupLng, vehicleType);
-    var ratings = fetchRatings(candidates);
+    // ratings usually ride in the hot state (A-415); DB fallback only for
+    // candidates whose hash predates the rating field
+    var missing = candidates.stream().filter(c -> c.rating() == null)
+        .map(Candidate::driverId).toList();
+    Map<UUID, Double> ratings = missing.isEmpty()
+        ? new HashMap<>()
+        : fetchRatings(missing);
+    for (Candidate c : candidates) {
+      if (c.rating() != null) ratings.putIfAbsent(c.driverId(), c.rating());
+    }
     var scored = scorer.score(candidates, pickupLat, pickupLng, ratings);
 
     return advance(tripId, scored);
   }
 
-  private CreateResult advance(UUID tripId, List<Scorer.Scored> queue) {
+  private CreateResult advance(UUID tripId, List<Scorer.Scored> scored) {
+    // scored may be immutable (Stream.toList) — consume a mutable copy
+    java.util.ArrayList<Scorer.Scored> queue = new java.util.ArrayList<>(scored);
     while (!queue.isEmpty()) {
       var next = queue.remove(0).candidate();
       if (strategy.reserve(next.driverId(), tripId)) {
+        markHot(next.driverId(), false);
         Instant expires = Instant.now().plus(Duration.ofSeconds(offerTimeoutSeconds));
         trips.setOffer(tripId, next.driverId(), expires);
         pendingCandidates.put(tripId, List.copyOf(queue));
@@ -97,6 +124,7 @@ public class TripMatchService {
 
   private void decline(UUID driverId, UUID tripId) {
     strategy.release(driverId, tripId);
+    markHot(driverId, true);
     var queue = pendingCandidates.remove(tripId);
     if (queue == null) {
       return; // already resolved
@@ -115,6 +143,7 @@ public class TripMatchService {
       UUID offered = row.offeredDriverId();
       if (offered != null) {
         strategy.release(offered, tripId);
+        markHot(offered, true);
       }
       var queue = pendingCandidates.remove(tripId);
       if (queue == null || queue.isEmpty()) {
@@ -130,10 +159,9 @@ public class TripMatchService {
     return trips.find(id);
   }
 
-  private Map<UUID, Double> fetchRatings(List<Candidate> candidates) {
+  private Map<UUID, Double> fetchRatings(List<UUID> ids) {
     Map<UUID, Double> out = new HashMap<>();
-    for (Map<String, Object> r : trips.ratingsFor(
-        candidates.stream().map(Candidate::driverId).toList())) {
+    for (Map<String, Object> r : trips.ratingsFor(ids)) {
       out.put((UUID) r.get("id"), ((Number) r.get("rating")).doubleValue());
     }
     return out;

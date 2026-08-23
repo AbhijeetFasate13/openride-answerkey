@@ -42,7 +42,10 @@ public class CandidateGenerator {
         .search(LocationStore.GEO_KEY,
             GeoReference.fromCoordinate(new org.springframework.data.geo.Point(lng, lat)),
             new Distance(radiusMeters, Metrics.NEUTRAL),
-            RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs().limit(200));
+            // cap = nearest 64: ample for scoring, keeps the pipelined hash
+            // fetch + ratings IN(...) bounded under load (e2e calibration)
+            RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
+                .sortAscending().limit(64));
 
     List<UUID> ids = new ArrayList<>();
     if (results != null) {
@@ -76,10 +79,12 @@ public class CandidateGenerator {
           && !vehicleType.equals(str(pos.get("type")))) continue; // vehicle type
       long ts = Long.parseLong(str(pos.get("ts")));
       if (now - ts > FRESHNESS_WINDOW_MS) continue; // freshness < 60s
+      String ratingStr = str(pos.get("rating"));
       out.add(new Candidate(ids.get(i),
           Double.parseDouble(str(pos.get("lat"))),
           Double.parseDouble(str(pos.get("lng"))),
-          ts, str(pos.getOrDefault("type", ""))));
+          ts, str(pos.getOrDefault("type", "")),
+          ratingStr == null ? null : Double.parseDouble(ratingStr)));
     }
     return out;
   }

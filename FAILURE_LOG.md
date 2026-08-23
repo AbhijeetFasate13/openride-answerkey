@@ -605,3 +605,228 @@ web environment
   `postgres -c max_connections=400`; harness pools sized so 4 cached contexts ×
   pool ≤ 400 (64 each); slow-attempt logging added for future diagnosis.
 - **Verification:** all four strategy harnesses green back-to-back in one JVM.
+
+## F-040-06 — Offer loop crashed on immutable candidate queue (UnsupportedOperationException)
+
+- **Guide section/step:** §4 task 9 offer loop; e2e pipeline IT.
+- **What was expected:** create trip → reserve best candidate → pop from queue.
+- **Actually happened:** `UnsupportedOperationException` at
+  TripMatchService.advance — `queue.remove(0)` called on the list returned by
+  Scorer.score() (`Stream.toList()` = immutable).
+- **Classification:** Implementation mistake (caught by own IT on first e2e run).
+- **Minimal correction:** advance() copies into a mutable ArrayList before
+  consuming; decline/sweep paths already wrapped.
+- **Verification:** MatchingPipelineIT green.
+
+## F-040-07 — Benchmark measured S3 as "fail SET NX at 72k/s" (stale leases)
+
+- **Guide section/step:** §4 task 8 benchmark; §5 gate "Strategy benchmark table".
+- **What was expected:** per-round state reset makes each measured round a fair
+  cold-start contention round for every strategy.
+- **Actually happened:** S3 rows showed ~72k reserves/s with ZERO DB winners.
+  Root cause: between-round reset updated driver statuses in Postgres but did
+  NOT clear the `reserve:{driverId}` lease keys; leases live PX 15000 while a
+  round takes ~2ms, so after the first warmup every subsequent S3 attempt died
+  instantly at SET NX. The "throughput" was the speed of failing to acquire a
+  stale lease. DB strategies were unaffected — which made the anomaly visible
+  via the winners column.
+- **Classification:** Implementation mistake (benchmark harness).
+- **Minimal correction:** fireTimed's reset deletes reserve:* keys for the hot
+  pool before each round; sanity-assert winners == min(RIDERS, hotDrivers) so a
+  silently broken strategy can never produce a plausible-looking row again.
+- **Lesson:** a benchmark without an invariant check on its OUTCOME can publish
+  confident nonsense. Winners column caught it — keep it in every table.
+- **Verification:** rerun shows S3 winners = 100/10/1 and realistic latencies.
+
+## F-040-08 — E2e matching collapsed: 16-connection pool vs 500 concurrent matches
+
+- **Guide section/step:** §3 non-functional gate (matching e2e p99 ≤2s @500
+  concurrent); §4 task calibration intent.
+- **What was expected:** 202 creates + simulated accepts within SLA.
+- **Actually happened:** k6 run: http_req_failed 47%, matching_e2e p90 7.1s /
+  p95 8s. App log saturated with
+  `HikariPool-1 - Connection is not available ... (total=16, active=16,
+  waiting=467)` thrown from DbCasStrategy.reserve via TripMatchService.create.
+  Each POST /api/v1/trips needs several sequential DB round-trips (rider
+  check, trip insert, ratings fetch over ≤200 candidates, reservation CAS),
+  so 500 in-flight requests against a 16-connection pool (application.yml
+  default from earlier guides) queue past the 2s connection-timeout.
+- **Classification:** Implementation/config gap (mine — the guide's gate did
+  exactly its job: exposed that the pipeline was never sized for its own
+  contract). Same family as F-010-06/F-030-06.
+- **Minimal correction:** boot load-test instances with
+  --spring.datasource.hikari.maximum-pool-size=80 (compose PG max_connections
+  headroom respected) and --spring.datasource.hikari.connection-timeout=5000;
+  document sizing rationale in BASELINE/report rather than hard-coding into
+  application.yml defaults used by small dev environments.
+- **Verification:** rerun k6 scenario; p99 target ≤2s.
+
+## F-040-09 — Static hot state died mid-run: TTL + freshness window starved matching
+
+- **Guide section/step:** §3 non-functional gates @5,000 AVAILABLE drivers;
+  A-406 benchmark seeding path.
+- **What was expected:** seeded hot state sustains a 60s load run.
+- **Actually happened:** creates returned status EXPIRED with no offer from
+  early into the run. Evidence chain: (1) probe trips all EXPIRED; (2)
+  HGETALL pos:<hot driver> → EMPTY. Root cause: seed wrote pos hashes with
+  PEXPIRE 120s and ts=fixed-at-seed; candidate generation filters freshness
+  now−ts ≤ 60s AND Redis expires the hash at 120s — so a STATIC seed is dead
+  weight after ≤60s no matter what. In production continuous ingest refreshes
+  both; the lab harness must replicate that, or the gate tests the seeder,
+  not the matcher.
+- **Classification:** Implementation mistake (harness realism).
+- **Minimal correction:** hot-refresh.sh — background loop re-writing ts +
+  PEXPIRE + GEOADD for the synthetic pool every 15s while load runs; k6 run
+  documented as: start refresher → seed → run k6 → stop refresher.
+- **Verification:** probes return MATCHING/offered_driver_id under load.
+
+## F-040-10 — Reserved drivers stayed candidates: hot state never learned about
+reservations
+
+- **Guide section/step:** §3 stage 2 filter ("availability") + stage 4
+  reservation; e2e gate @500 concurrent.
+- **What was expected:** after fixing F-040-09, matches flow end-to-end.
+- **Actually happened:** still 9469/9754 creates returned EXPIRED-no-offer,
+  while sequential probes worked. Mechanism: candidate generation reads ONLY
+  Redis (avail=1), but reservations live in Postgres. Every match reserves the
+  NEAREST driver; he remains avail=1 in hot state, so the next request ranks
+  him FIRST again, burns a doomed CAS, then the next-nearest taken driver,
+  etc. With GEOSEARCH capped at 200 candidates and hundreds of trips/s, a new
+  trip's entire candidate queue is already-reserved drivers → all CAS attempts
+  lose → EXPIRED. Sequential probes succeeded only because they ran between
+  waves against a fresh head-of-list.
+- **Classification:** Design flaw (mine) at the classic hot-state/system-of-
+  record seam — the guide's forcing problem ("filter cheap first") presupposes
+  the cheap store tells the truth about availability.
+- **Minimal correction:** reservation lifecycle now maintains hot state:
+  on WIN → pos hash avail=0; on release (decline/timeout/expiry-sweep) and on
+  assignment-failure paths → avail=1 restored. Candidate pool then reflects
+  reality without any read-path join back to Postgres.
+- **Should the guide have anticipated this?** Arguably yes — it demands both
+  "pull AVAILABLE drivers from hot state" AND "reserve exactly one driver"
+  without stating that the two stores must be reconciled on every reservation
+  transition. A faithful learner hits this wall at exactly contracted scale.
+- **Verification:** k6 rerun: offers present ≈100%, p99 within SLA.
+
+## F-040-11 — Refresher clobbered availability flips; load model drained the
+finite supply
+
+- **Guide section/step:** e2e gate harness continuation (F-040-09/10 fixes
+  interacted).
+- **What happened:** (a) hot-refresh.sh rewrote `avail 1` for ALL synthetic
+  drivers every 15s, silently undoing the app's avail=0 reservation flips —
+  F-040-10's mechanism returned through the back door. (b) Deeper harness
+  modeling error: accepted trips leave drivers ON_TRIP permanently, so a 60s
+  @500VU run consumes ~10k+ drivers while the pool holds 5k (only ~2k within
+  any pickup's search radius). Even with perfectly honest state, the run MUST
+  end in exhaustion → EXPIRED.
+- **Classification:** Implementation mistakes (harness): refresher over-write;
+  open-loop load against a closed supply.
+- **Minimal correction:** refresher updates ONLY ts/TTL/geo (preserves avail);
+  pool enlarged to N=20000 so consumption cannot exhaust it inside the gate
+  window; documented that realistic soak needs a trip-completion cycle
+  (guide 050 FSM territory).
+- **Verification:** k6 rerun with honest state + non-draining pool.
+
+## F-040-12 — Pipelined Redis reads without a Lettuce pool exhausted ephemeral
+ports
+
+- **Guide section/step:** e2e gate continuation; candidate generation's
+  single-pipeline hash fetch (F-030-06 pattern reused at much higher rate).
+- **What happened:** under 500-concurrent load the app spewed
+  `RedisConnectionFailureException ... java.net.BindException: Can't assign
+  requested address` while PG simultaneously reported "This connection has
+  been closed". Root cause: Spring Data Redis + Lettuce shares ONE native
+  connection by default, but PIPELINED operations require an EXCLUSIVE
+  connection — so every executePipelined call opened a brand-new TCP
+  connection to Redis. At hundreds of matching requests/s that churns
+  thousands of short-lived sockets; macOS's default ephemeral range
+  (49152–65535, ~16k ports) plus TIME_WAIT exhaustion made even NEW outbound
+  dials fail, collateral-damaging the Postgres pool too.
+- **Classification:** Implementation/config gap (mine). Latent since F-030-06
+  (pipelined nearby fix) but invisible at sequential probe rates.
+- **Minimal correction:** add commons-pool2 + enable
+  spring.data.redis.lettuce.pool (max-active 64); pipelined calls then
+  borrow/return pooled connections instead of dialing per call.
+- **Verification:** k6 rerun shows no BindException; socket count stable.
+
+## F-040-13 — Hash recreated without avail field made healthy drivers invisible
+
+- **Guide section/step:** harness continuation of F-040-09/10/11 fixes.
+- **What happened:** after app/reseeder restarts, some pos-hash TTLs lapsed;
+  the avail-preserving refresher (F-040-11 fix) then REBUILT those hashes
+  without an avail field at all. Candidate generation treats missing avail as
+  not-available ("1" required), so freshly refreshed drivers were invisible →
+  creates returned EXPIRED even sequentially. Legacy rows from pre-fix runs
+  also carried stale avail=1 while being ON_TRIP/RESERVED in Postgres.
+- **Classification:** Implementation mistake (harness): partial-field hash
+  rebuild + unclean legacy state.
+- **Minimal correction:** refresher uses HSETNX pos:{id} avail 1 (creates the
+  flag only if absent); seed-hot.sh now RESETS synthetic drivers
+  (status=AVAILABLE, reserved_trip_id=NULL) and DELetes their old pos hashes
+  before rewriting, guaranteeing coherent seed ↔ DB state every run.
+- **Verification:** probes return MATCHING/offered again; k6 rerun next.
+
+## F-040-14 — External actor stopped compose-postgres-1 mid-load-run
+
+- **Guide section/step:** e2e gate execution environment.
+- **What happened:** during a 500VU burst, compose-postgres-1 exited CLEANLY
+  (Exit=0, "terminating connection due to administrator command", OOM=false,
+  Restarts=0) at 13:57:32Z while the load ran — every create then 500'd.
+  No answer-key script was running that could stop it (only drills-g040.sh
+  touches docker stop, not executing). Conclusion: external interference on
+  the shared laptop (Docker Desktop resource management or another session).
+- **Classification:** Environment/tooling issue (not reproducible from this
+  repo's code). Recorded per protocol rule 7; flagged for VALIDATION_REPORT
+  limitations: gate runs on this host share the machine with unrelated stacks.
+- **Minimal correction:** none possible in-repo; re-runs must verify container
+  health before AND after each measured window (scripted below).
+
+**F-040-13 follow-up:** the "invisible drivers" mechanism recurred via file
+stale-ness: running seed-hot.sh with a smaller N overwrote /tmp/g040-hot.txt,
+so hot-refresh.sh kept alive only that subset; the larger batch's pos hashes
+expired leaving GEO GHOSTS (geo members without hashes — geo sets have no
+TTL). Candidate generation correctly skips ghosts, so matching died once the
+few hundred live in-radius drivers were consumed (~324 matches, consistently
+across runs — the number that finally exposed it). Fix: single canonical
+seed invocation (N=20000) before every measured window; ghost audit command
+documented (geosearch count vs hash-checked count).
+
+**F-040-11 follow-up (supply model):** even a fully-live 20k pool drains —
+every accepted match permanently consumes one driver, and 500VU×60s needs
+~40k. Guide 050 owns trip completion; for THIS guide's latency gate the
+harness models steady state via scripts/recycle-drivers.sh (ON_TRIP HOT
+drivers return to AVAILABLE + avail=1 every 10s). T-1 is unaffected: the CAS
+still admits exactly one winner per transition.
+
+## F-040-15 — pkill -f self-match killed the agent shell and the fresh JVM
+
+- **Guide section/step:** harness operations (app restart between measured
+  windows).
+- **What happened:** intermittent "(no output)" command results and an app that
+  booted then gracefully shut down ~1s later. Root cause: `pkill -f
+  'app-0.0.1-SNAPSHOT.jar'` matches the INVOKING SHELL too — its full command
+  line embeds the literal pattern from the restart script — so pkill SIGTERMed
+  the parent shell mid-execution, taking the just-launched nohup JVM down with
+  it. Race-dependent, hence the flakiness.
+- **Classification:** Environment/tooling issue (agent shell), same family as
+  F-020-06.
+- **Minimal correction:** pidfile discipline — record `$!` at boot,
+  `kill $(cat /tmp/g040-app.pid)` to stop; never pkill -f a pattern present in
+  the invoking command text.
+
+## F-040-16 — Pipeline IT coupled to ambient hot state; benchmark fleet broke it
+
+- **Guide section/step:** §4 task 2 check (candidate generation IT).
+- **What happened:** after the load rig seeded a 20k-driver live fleet into the
+  dev Redis, MatchingPipelineIT's absolute assertions (`contains exactly our
+  seeded drivers`) failed — generate() legitimately returns ambient candidates
+  too. Later, ambient drivers even outranked seeded ones for the fallback leg.
+- **Classification:** Implementation mistake (test isolation), exposed by
+  legitimate reuse of the shared dev environment.
+- **Minimal correction:** geographic isolation — the IT seeds and queries at a
+  pickup point far outside the benchmark disc; subset-based assertions
+  (containsKeys / doesNotContainKeys) instead of whole-list equality.
+- **Lesson:** tests that share a mutable environment must assert on their own
+  slice, not on global contents.
+- **Verification:** full mvn verify green (22 unit + 21 IT).
