@@ -29,7 +29,7 @@ BEFORE_IN=$(curl -s localhost:$PORT/actuator/metrics/location_frames_in_total | 
 docker kill --signal=STOP g030-drill-redis >/dev/null   # freeze, don't destroy
 sleep 12
 NEARBY=$(curl -s -o /dev/null -w '%{http_code}' "localhost:$PORT/api/v1/drivers/nearby?lat=12.97&lng=77.59&radius_m=1000&limit=10" || echo "curl-fail")
-HEAP_MB=$(jcmd $APP GC.heap_info | awk '/used/ {gsub(",","",$9); print int($9/1024)}')
+HEAP_MB=$(jcmd $APP GC.heap_info | awk '/used/ {gsub(/[,K]/,"",$9); print int($9/1024)}')
 QUEUE_DROPS=$(curl -s localhost:$PORT/actuator/metrics/location_frames_dropped_total | /usr/bin/python3 -c "
 import json,sys
 d=json.load(sys.stdin)
@@ -57,10 +57,10 @@ done
 echo "    flip probes:$FLIPIDS"
 # STOP redis again for longer: queue must hit bound and shed, heap must stay flat
 docker kill --signal=STOP g030-drill-redis >/dev/null
-H1=$(jcmd $APP GC.heap_info | awk '/used/ {gsub(",","",$9); print $9}')
-for ID in $FLIPIDS; do java -cp /tmp/wsprobe3 WsFlip "$ID" ONLINE >/dev/null 2>&1 || true; done
+H1=$(jcmd $APP GC.heap_info | awk '/used/ {gsub(/[,K]/,"",$9); print $9}')
+for ID in $FLIPIDS; do java -cp /tmp/wsprobe3 WsFlip "$ID" "$PORT" ONLINE >/dev/null 2>&1 || true; done
 sleep 25
-H2=$(jcmd $APP GC.heap_info | awk '/used/ {gsub(",","",$9); print $9}')
+H2=$(jcmd $APP GC.heap_info | awk '/used/ {gsub(/[,K]/,"",$9); print $9}')
 D2=$(curl -s localhost:$PORT/actuator/metrics/location_frames_dropped_total | /usr/bin/python3 -c "
 import json,sys
 d=json.load(sys.stdin); print(int(sum(m['value'] for m in d['measurements'])))")
@@ -85,7 +85,7 @@ done
 pass "availability flips 100% delivered under overload"
 
 echo "--- drill (c): dead connection detected within ping interval"
-cat > /tmp/g030-deadconn.java <<'JAVA'
+cat > /tmp/deadconn.java <<'JAVA'
 import java.net.http.*; import java.net.URI;
 public class deadconn {
   public static void main(String[] a) throws Exception {
@@ -97,9 +97,9 @@ public class deadconn {
   }
 }
 JAVA
-javac -d /tmp /tmp/g030-deadconn.java
+javac -d /tmp /tmp/deadconn.java
 ACTIVE_BEFORE=$(curl -s localhost:$PORT/actuator/metrics/ws_connections_active | /usr/bin/python3 -c "import json,sys;print(int(json.load(sys.stdin)['measurements'][0]['value']))")
-java -cp /tmp deadconn ws://localhost:$PORT/ws/v1/driver/location
+java -cp /tmp deadconn ws://localhost:$PORT/ws/v1/driver/location || true
 ACTIVE_AFTER_OPEN=$((ACTIVE_BEFORE + 1))
 DETECTED=no
 for i in $(seq 1 20); do # up to ~60s (> ping interval 15s + slack)

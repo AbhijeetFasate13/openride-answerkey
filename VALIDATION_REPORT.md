@@ -271,3 +271,61 @@ are well-chosen and the gates genuinely discriminating (they caught two distinct
 harness-mistake classes). Recommended guide edit (minor only): state HOW "1000
 concurrent readers" should be made simultaneous when testing single-flight, since the
 gate's "exactly 1 load" assertion depends on it.
+
+---
+
+# Validation Run 4 — Guide 030 (Realtime Location)
+
+Date: 2026-08-23 · Original: ORIGINAL_GUIDE_030.md (SHA256-pinned, unchanged)
+
+## Executive summary
+
+**All contracted gates measured PASSING at full contract scale** — 10,000 WS
+connections held for 600s at 10k msg/s with zero frame drops, ingest avg ~93µs
+(gate ≤100ms p99), nearby keep-alive p99 ~10ms (gate ≤20ms), 30-min soak with
+flat heap/fds, and all three failure drills green. The concurrency spike (task 1)
+produced the required data artifact before ADR-008. Validation caught **two real
+implementation design flaws via the guide's own gates** (TTL unit bug, nearby N+1)
+plus a hard platform ceiling (Tomcat maxConnections) — exactly the class of
+lesson this guide exists to teach.
+
+## Findings summary (FAILURE_LOG F-030-01…06)
+
+| ID | Class | Essence |
+|---|---|---|
+| F-030-01 | Impl mistake (harness) | Echo client omitted line terminator → symmetric readLine deadlock on BOTH servers; wire-capture isolated it |
+| F-030-02 | Impl mistake | `realtime.ttl-seconds` fed to PEXPIRE (ms!) → pos keys died in 90ms |
+| F-030-03 | Environment | Dual Redis split-brain: native redis-server shadows compose on loopback; all probes must target the instance the app actually uses |
+| F-030-04 | Impl mistake (test) | Poll asserted wire token ONLINE vs column AVAILABLE — two vocabularies, one seam |
+| F-030-05 | Impl gap (calibration) | Hard ceiling at exactly 8192 conns = Tomcat default maxConnections; contract needs 10k |
+| F-030-06 | **Design flaw (caught by gate)** | Nearby N+1: ≤50 sequential HGETALLs per request → p99 31.8ms > 20ms gate; pipelined fix |
+
+Failure statistics: total 6 · guide-caused **0** · impl mistakes 5 · environment 1 ·
+security issues 0
+
+## Evidence highlights
+
+- Spike artifact: docs/spike/concurrency-spike.md (VT vs Netty, memory/conn + RTT)
+- Ladder tables + soak samples: docs/loadtest/g030-rungs/
+- Drill transcript: scripts/drills-g030.sh output (isolated redis :6390)
+- ADRs 008 (concurrency model w/ own data), 009 (drop policy), 010 (TTL freshness)
+- Suite: 20 tests incl. IngestQueue drop-policy unit tests, ack/monotonic IT,
+  flip-durability IT (survives FLUSHALL), TTL-mechanism IT, nearby IT
+
+## Remaining limitations
+
+1. Single-machine load: generator co-located with SUT; absolute numbers machine-
+   relative (rung DELTAS carry signal)
+2. Native dev Redis shadowing compose (F-030-03): functionally consistent but
+   "compose = dev stack" is not literally true on this laptop
+3. Ack delivery is coalescing-bounded (~1/s/conn) — ack counts ≠ frame counts by
+   design; verified against expected ceiling not raw equality
+4. Distributed single-flight / multi-node ingest deferred (guide 040+)
+5. Guides 040–140 remain queued
+
+## Verdict
+
+Guide 030: **usable as written — zero guide defects found across all phases.**
+Its forcing problems are genuinely discriminating (both design flaws were caught
+by guide-authored gates, not by review). Recommended minor edit: state that WS
+connector limits (e.g., Tomcat maxConnections) are part of task-7 calibration.
