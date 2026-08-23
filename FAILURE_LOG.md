@@ -485,3 +485,16 @@ TTL verified: pos hash persists ~90s (ttl=31 observed after ~60s elapsed).
 - **Minimal correction:** batch all candidate hash fetches into ONE pipelined
   Redis call (executePipelined), preserving GEOSEARCH ordering.
 - **Verification:** re-run probe → nearby p99 within gate.
+## F-030-07 — Seeder cannot boot: wsContainer bean requires a ServletContext
+
+- **Guide section/step:** clean-room phase 11 (`make seed`); seeder runs
+  `--spring.main.web-application-type=none` (guide 010 harness).
+- **What was expected:** seed completes as in runs 2–3.
+- **Actually happened:** BeanCreationException — `ServletServerContainerFactoryBean`
+  (added in 030 for WS idle backstop) asserts a ServletContext at init; the
+  headless seeder has none. Missed locally because the last `make seed` predated
+  the websocket dependency — clean-room caught it exactly as designed.
+- **Classification:** Implementation mistake (regression), zero guide fault.
+- **Minimal correction:** guard the container bean with
+  `@ConditionalOnWebApplication(type = SERVLET)`.
+- **Verification:** make seed green in clean room; full mvn verify green.

@@ -4,6 +4,7 @@ import com.openride.realtime.ingest.IngestFrame;
 import com.openride.realtime.ingest.IngestQueue;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean;
 
@@ -19,6 +20,7 @@ public class RealtimeBeanConfig {
   }
 
   @Bean
+  @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
   public ServletServerContainerFactoryBean wsContainer() {
     var c = new ServletServerContainerFactoryBean();
     c.setMaxSessionIdleTimeout(60_000L); // backstop for dead connections
