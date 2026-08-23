@@ -830,3 +830,210 @@ still admits exactly one winner per transition.
 - **Lesson:** tests that share a mutable environment must assert on their own
   slice, not on global contents.
 - **Verification:** full mvn verify green (22 unit + 21 IT).
+
+## F-050-01 — Same HttpStatusCode cast trap as F-003, three guides later
+
+- **Guide section/step:** §4 task 7 (test authoring) — my test code.
+- **What was expected:** IT compiles.
+- **Actually happened:** `incompatible types: HttpStatusCode cannot be converted
+  to HttpStatus` at TripLifecycleIT.java:219 — declared a replay-response variable
+  as `HttpStatus` while `ResponseEntity.getStatusCode()` returns `HttpStatusCode`
+  (Spring Framework 6). Identical class to F-003 (guide 000); recurred because the
+  muscle-memory type was never encoded into a rule.
+- **Classification:** Implementation mistake (repeat).
+- **Minimal correction:** declare the variable as `HttpStatusCode` (or use
+  value() comparisons); rule going forward: NEVER name HttpStatus for response
+  variables, only for constants.
+- **Verification:** full compile green.
+
+## F-050-02 — Every HTTP request from the failsafe JVM died with BindException
+  on localhost; 127.0.0.1 works
+
+- **Guide section/step:** §4 tasks 3/7 (endpoint ITs) — harness/environment.
+- **What was expected:** TestRestTemplate relative URLs (pattern used by every
+  IT since guide 000) reach the random-port Tomcat.
+- **Actually happened:** EVERY request failed before write:
+  `java.net.BindException: Can't assign requested address` inside
+  `PlainHttpConnection.connectAsync`, surfacing via checkFor407/retry path of
+  the JDK HttpClient that Boot's TestRestTemplate selects on this stack.
+  Reproduced deterministically for a fresh JVM; curl AND a standalone JDK
+  HttpClient probe against http://localhost both succeeded OUTSIDE Maven.
+  Switching the same requests to absolute http://127.0.0.1:<port> made all of
+  them pass — so the failure is specific to the `localhost` name resolution
+  path (IPv6 ::1 candidate) inside the forked surefire/failsafe JVM on this
+  host right now. Machine-level state (VPN utun interfaces / Docker Desktop
+  restart residue) is suspected but not provable from here; classification is
+  environment/tooling issue with an in-repo workaround.
+- **Minimal correction:** FSM ITs address the server as 127.0.0.1 explicitly
+  (@LocalServerPort + absolute URLs); relative-path usage left untouched in
+  older suites that are not re-run today.
+- **Lesson:** "Can't assign requested address" on CONNECT (not bind) on macOS
+  = unroutable destination/source, not port exhaustion. Try 127.0.0.1 vs
+  localhost FIRST when a forked JVM cannot reach a local server.
+- **Verification:** single test green via 127.0.0.1; full class rerun next.
+
+## F-050-03 — My own ITs assigned straight from REQUESTED (contract table says
+  otherwise)
+
+- **Guide section/step:** §4 tasks 3/7 (endpoint ITs) — test authoring mine.
+- **What was expected:** assign/arriving/... walk succeeds from a freshly
+  inserted trip.
+- **Actually happened:** three tests failed at once: assign on a REQUESTED trip
+  returned 409 (correctly! — REQUESTED only transits to MATCHING /
+  CANCELLED_RIDER / EXPIRED), leaving "impossible" assertions downstream
+  (status stayed REQUESTED, audit counts off by the missing pre-walk).
+- **Classification:** Implementation mistake (test authoring) ×3 symptoms,
+  one root: I inserted trips directly at REQUESTED/MATCHING without respecting
+  which edges leave each state; ironically the FSM I built rejected my own
+  sloppy harness — validation working as intended.
+- **Minimal correction:** tests that need DRIVER_ASSIGNED start the trip at
+  MATCHING (or walk legally); audit-count expectations include every pre-walk
+  transition row.
+- **Verification:** full class rerun green (see later entries).
+
+## F-050-04 — jqwik cannot resolve ANY named @ForAll arbitrary (engine-level)
+
+- **Guide section/step:** §2 research topics / §4 task 5 property test;
+  §5 gate "T-2 proven: property test (≥10k random sequences)".
+- **What was expected:** `@Property(tries = 10000)` + named provider method
+  generates random action sequences.
+- **Actually happened:** even a MINIMAL smoke test (public class, public
+  provider returning integer lists) failed with
+  `CannotFindArbitraryException` from RandomizedShrinkablesGenerator — jqwik
+  1.9.2's reflective arbitrary lookup is broken under the junit-platform
+  version managed by spring-boot-starter-parent 3.5.4 (platform/BOM drift).
+- **Classification:** Dependency/version drift.
+- **Minimal correction:** drop jqwik; hand-rolled generator (seeded
+  java.util.Random, 10k sequences × length 1–6, exhaustive illegal/legal
+  oracle against the contracted transition table). Shrinking capability is
+  lost — acceptable: the gate demands randomized sequence volume + zero
+  illegal persisted states, not minimal counterexamples. Framework choice
+  recorded in ADR-014/journal as required by SESSION_CONTEXT queue note.
+- **Verification:** property test green with 10k sequences (see run log).
+
+## F-050-05 — Orphaned unflagged JVM squatted on the drill port; kill -9
+  drills silently measured the WRONG process
+
+- **Guide section/step:** §4 task 7 / §5 gate T-3 (kill -9 drills); drill
+  harness scripts/drills-g050.sh.
+- **What was expected:** drill (b) boots the app with `--fsm.tx-pause-ms=20000`,
+  fires POST start, kills -9 mid-pause → PG rolls back.
+- **Actually happened:** status was TRIP_STARTED and retry got 409 — the
+  transaction had committed long before the kill. Root cause: a JVM from an
+  earlier ABORTED drill run (set -e exit paths left the final recovery boot
+  alive; EXIT trap killed only the last pidfile pid) kept listening on :18082
+  WITHOUT the pause flag. boot_app's health check passed instantly against the
+  orphan, so the flagged instance either failed to bind or never served.
+  pg_stat_activity during the "pause" window showed NO open transaction —
+  proof the flagged process wasn't in the loop. Manual probe on a different
+  port with the same flag paused correctly (15.0s), isolating the cause to
+  process identity, not the seam.
+- **Classification:** Environment/tooling issue (harness), same family as
+  F-040-15/F-020-06: agent-shell process hygiene.
+- **Minimal correction:** boot_app now checks lsof on the PORT itself and
+  kills any orphaned listener before starting (pidfile alone cannot see
+  processes from previous script generations). Cleanup via jps -l listing,
+  never pkill -f (F-040-15 rule).
+- **Verification:** rerun → drill (a) 5/5 PASS, drill (b) 3/3 PASS, including
+  visible "(killing orphaned listener)" line proving the hazard was real.
+
+## F-050-06 — Startup recovery runner aborted boot when the database is
+  unreachable (broke guide 000's readiness contract)
+
+- **Guide section/step:** §4 task 6 ("startup scan re-drives unfinished")
+  interacting with guide 000's ReadinessDegradedTest contract.
+- **What was expected:** FsmStartupRecovery re-drives pending intents at boot;
+  app still boots (readyz 503) when PG is down.
+- **Actually happened:** full-suite run: ReadinessDegradedTest (dead URL
+  localhost:1) failed to load context — "Application run failed". A failing
+  ApplicationRunner ABORTS Spring Boot startup; my recoverAll() threw on the
+  dead DataSource and took the whole app down. Guide 000 explicitly requires
+  boot-with-dead-DB + readyz 503.
+- **Classification:** Implementation mistake (regression), zero guide fault.
+  Caught by the exact test written two guides ago — cross-guide validation
+  working as designed.
+- **Minimal correction:** wrap recovery work per-step in try/catch; log a WARN
+  and continue booting (recovery retried next restart; intents stay durable).
+- **Verification:** mvn verify green end-to-end.
+
+## F-050-07 — trip_transitions FK broke MatchingPipelineIT cleanup; RateLimitIT
+  burst window drifted to 60
+
+- **Guide section/step:** V4 schema ripple onto existing suites (full
+  `mvn verify` after FSM wiring).
+- **What happened:** (a) MatchingPipelineIT.unseed() deletes trips directly;
+  new FK trip_transitions.trip_id → trips.id now blocks with
+  DataIntegrityViolation — audit rows for REQUESTED→MATCHING/accept transitions
+  outlive their trips. (b) RateLimitIT expected 50–55 allowed in the burst,
+  measured 60: pure timing drift (~0.4s extra elapsed at 25 tok/s refill) on a
+  loaded laptop, no semantic change from this guide's code.
+- **Classification:** (a) Implementation mistake (test cleanup not updated for
+  new schema — same class as F-016-era ripples). (b) Environment/timing flake;
+  recorded per rule 7, NO tolerance widened.
+- **Minimal correction:** (a) delete audit rows before trips in unseed().
+  (b) none in-repo; rerun decides. If it recurs, the test needs a deterministic
+  refill gate, not a wider window.
+- **Verification:** suite rerun green.
+
+## F-050-08 — Stale IDE-compiled test class surfaced "Unresolved compilation
+  problems" at runtime
+
+- **Guide section/step:** full-suite run hygiene (no guide section).
+- **What happened:** CursorCodecTest failed with `java.lang.Error: Unresolved
+  compilation problems ... declared package does not match expected package`.
+  That error text can only be PRODUCED by the Eclipse compiler — meaning an
+  IDE language server had compiled its own broken .class into
+  target/test-classes, and Maven's incremental compile didn't overwrite it.
+  Root cause of the mismatch itself: the test source has sat in
+  src/test/java/com/openride/common/ while declaring package
+  ...common.pagination since guide 010 (javac tolerates folder/package drift,
+  ECJ does not).
+- **Classification:** Environment/tooling issue (IDE build output leaking into
+  Maven's tree) + latent repo misplacement.
+- **Minimal correction:** moved the file to
+  src/test/java/com/openride/common/pagination/; full clean rebuild purges the
+  foreign classes.
+- **Verification:** suite rerun green.
+
+## F-050-09 — Rate-limit burst stopped exhausting: sequential loop lost the
+  race against refill (F-020-05 class, third occurrence)
+
+- **Guide section/step:** guide 020's RateLimitIT burst check, exposed by
+  full-suite reruns during guide 050 validation.
+- **What happened:** allowed=60/60, zero rejections. Debug headers proved the
+  limiter was HEALTHY (remaining=20, reset=2 — bucket never emptied): the
+  sequential 60-request loop slowed to ~20ms/request (container-path PG cache
+  misses on a loaded machine), so 25 tok/s refill outpaced consumption.
+  Same failure class as F-020-03/F-020-05: pacing mistaken for concurrency.
+- **Classification:** Implementation mistake (test harness), recurring family.
+- **Minimal correction:** fire the 60-request burst CONCURRENTLY (thread pool
+  + start latch) so arrival duration ≪ refill window; assertions: allowed
+  within [45,55], rejected ≥ 1, contracted headers unchanged. Debug println
+  removed after diagnosis; fail-open WARN log KEPT (production hygiene).
+- **Verification:** IT green across repeated runs (see run log).
+
+## F-050-10 — Rate-limit IT never saw its own 429s: the test CLIENT honored
+  Retry-After and silently retried (1s apart, proven by timeline)
+
+- **Guide section/step:** guide 020's RateLimitIT; exposed during guide 050
+  full-suite reruns.
+- **What happened:** server rejected 149/200 requests correctly (filter
+  instrumentation proved it), yet the client counted rejected=0. Per-URI
+  timeline showed EVERY rejected request processed TWICE exactly ~1.003s
+  apart: first pass allowed=false rem=0, second pass allowed=true. Root cause:
+  Boot's TestRestTemplate auto-selects Apache HttpClient5 when present
+  (added in F-050-02), whose DefaultHttpRequestRetryStrategy treats 429 as a
+  RETRIABLE response and uses OUR OWN Retry-After header (=1s) as the retry
+  interval. The retry lands after refill grants a token → 404 delivered →
+  client records "allowed". The harness was being defeated by politeness.
+- **Classification:** Implementation mistake (test harness) + dependency
+  behavior interaction. Third distinct failure on this one IT (see
+  F-050-07b/F-050-09): sequential pacing, refill arithmetic, client retries —
+  rate-limit tests fail in the client as often as the server.
+- **Minimal correction:** RateLimitIT uses its own RestTemplate with
+  SimpleClientHttpRequestFactory + no-op ResponseErrorHandler (no retries,
+  absolute 127.0.0.1 URLs per F-050-02); burst loop keeps pace-independent
+  assertions from F-050-09 (allowed ≥ capacity, rejected ≥ 100 @200 demand,
+  contracted headers, post-sleep refill recovery). Debug instrumentation
+  removed from main sources; the fail-open WARN log kept (hygiene).
+- **Verification:** RateLimitIT PASS ×3 consecutive runs.

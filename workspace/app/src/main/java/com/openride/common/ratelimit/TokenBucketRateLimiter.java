@@ -76,6 +76,8 @@ public class TokenBucketRateLimiter {
           Long.parseLong(result.get(1)),
           Long.parseLong(result.get(2)));
     } catch (RuntimeException e) {
+      org.slf4j.LoggerFactory.getLogger(TokenBucketRateLimiter.class)
+          .warn("rate limiter failing open: {}", e.toString());
       return new Decision(true, capacity, 0);
     }
   }

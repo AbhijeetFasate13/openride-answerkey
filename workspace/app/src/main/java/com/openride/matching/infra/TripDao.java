@@ -25,11 +25,11 @@ public class TripDao {
     return n != null && n > 0;
   }
 
-  public void insertMatched(UUID id, UUID riderId, double pickupLat, double pickupLng,
+  public void insertRequested(UUID id, UUID riderId, double pickupLat, double pickupLng,
       double dropoffLat, double dropoffLng, String vehicleType) {
     jdbc.update(
         "INSERT INTO trips (id, rider_id, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, "
-            + "vehicle_type, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'MATCHING')",
+            + "vehicle_type, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'REQUESTED')",
         id, riderId, pickupLat, pickupLng, dropoffLat, dropoffLng, vehicleType);
   }
 
@@ -61,24 +61,6 @@ public class TripDao {
         "UPDATE trips SET offered_driver_id = ?, offer_expires_at = ? "
             + "WHERE id = ? AND status = 'MATCHING'",
         driverId, Timestamp.from(expiresAt), tripId) == 1;
-  }
-
-  /** Accept: only if this driver still holds the current unexpired offer. */
-  public boolean acceptIfOffered(UUID tripId, UUID driverId) {
-    return jdbc.update(
-        "UPDATE trips SET status = 'ASSIGNED', driver_id = ?, assigned_at = now(), "
-            + "offered_driver_id = NULL, offer_expires_at = NULL "
-            + "WHERE id = ? AND status = 'MATCHING' AND offered_driver_id = ? "
-            + "AND offer_expires_at > now()",
-        driverId, tripId, driverId) == 1;
-  }
-
-  public int expireIfStaleOffer(UUID tripId) {
-    return jdbc.update(
-        "UPDATE trips SET status = 'EXPIRED', offered_driver_id = NULL, offer_expires_at = NULL "
-            + "WHERE id = ? AND status = 'MATCHING' "
-            + "AND (offer_expires_at IS NULL OR offer_expires_at <= now())",
-        tripId);
   }
 
   public List<UUID> staleOfferTripIds(int limit) {

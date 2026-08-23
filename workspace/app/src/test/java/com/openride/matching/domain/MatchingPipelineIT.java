@@ -51,6 +51,8 @@ public class MatchingPipelineIT extends AbstractIntegrationTest {
   }
 
   private void unseed(UUID id) {
+    jdbc.update("DELETE FROM trip_transitions WHERE trip_id IN "
+        + "(SELECT id FROM trips WHERE driver_id=? OR offered_driver_id=?)", id, id);
     jdbc.update("DELETE FROM trips WHERE driver_id=?", id);
     jdbc.update("DELETE FROM trips WHERE offered_driver_id=?", id);
     jdbc.update("DELETE FROM vehicles WHERE driver_id=?", id);
@@ -105,7 +107,7 @@ public class MatchingPipelineIT extends AbstractIntegrationTest {
       boolean accepted = matchService.offerResponse(mid, result.tripId(), true);
       if (accepted) {
         TripRow row = matchService.get(result.tripId()).orElseThrow();
-        assertThat(row.status()).isEqualTo("ASSIGNED");
+        assertThat(row.status()).isEqualTo("DRIVER_ASSIGNED");
         assertThat(row.driverId()).isEqualTo(mid);
         Integer onTrip = jdbc.queryForObject(
             "SELECT count(*) FROM drivers WHERE id=? AND status='ON_TRIP'",

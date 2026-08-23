@@ -34,6 +34,7 @@ public class TripMatchService {
   private final Scorer scorer;
   private final ReservationStrategy strategy;
   private final LocationStore locationStore;
+  private final com.openride.trip.fsm.TransitService fsmTransit;
   private final long offerTimeoutSeconds;
 
   /** tripId → remaining scored candidates, in order. */
@@ -41,12 +42,14 @@ public class TripMatchService {
 
   public TripMatchService(TripDao trips, CandidateGenerator generator, Scorer scorer,
       ReservationStrategy strategy, LocationStore locationStore,
+      com.openride.trip.fsm.TransitService fsmTransit,
       @Value("${matching.offer-timeout-seconds:15}") long offerTimeoutSeconds) {
     this.trips = trips;
     this.generator = generator;
     this.scorer = scorer;
     this.strategy = strategy;
     this.locationStore = locationStore;
+    this.fsmTransit = fsmTransit;
     this.offerTimeoutSeconds = offerTimeoutSeconds;
   }
 
@@ -65,12 +68,14 @@ public class TripMatchService {
       double dropoffLat, double dropoffLng, String vehicleType) {
     UUID tripId = UUID.randomUUID();
     try {
-      trips.insertMatched(tripId, riderId, pickupLat, pickupLng, dropoffLat, dropoffLng,
+      trips.insertRequested(tripId, riderId, pickupLat, pickupLng, dropoffLat, dropoffLng,
           vehicleType);
     } catch (org.springframework.dao.DataIntegrityViolationException e) {
       // FK to users failed == unknown rider; saves a SELECT round-trip per create
       throw new com.openride.common.problems.UnprocessableEntityException("unknown rider");
     }
+    fsmTransit.transit(tripId, com.openride.trip.fsm.TripStatus.MATCHING, "SYSTEM",
+        "create-" + tripId);
 
     var candidates = generator.generate(pickupLat, pickupLng, vehicleType);
     // ratings usually ride in the hot state (A-415); DB fallback only for
@@ -113,7 +118,10 @@ public class TripMatchService {
       decline(driverId, tripId);
       return false;
     }
-    if (trips.acceptIfOffered(tripId, driverId)) {
+    boolean accepted = fsmTransit.transitGuarded(tripId,
+        com.openride.trip.fsm.TripStatus.DRIVER_ASSIGNED, driverId, "DRIVER",
+        "accept-" + tripId, "offered_driver_id = ? AND offer_expires_at > now()", driverId);
+    if (accepted) {
       strategy.confirmAssignment(driverId, tripId); // RESERVED → ON_TRIP (not release:
                                                     // that would re-open a busy driver)
       pendingCandidates.remove(tripId);
@@ -147,7 +155,7 @@ public class TripMatchService {
       }
       var queue = pendingCandidates.remove(tripId);
       if (queue == null || queue.isEmpty()) {
-        trips.expireIfStaleOffer(tripId);
+        expireQuietly(tripId);
         log.info("trip expired (candidates exhausted) trip={}", tripId);
       } else {
         advance(tripId, new java.util.ArrayList<>(queue));
@@ -159,6 +167,16 @@ public class TripMatchService {
     return trips.find(id);
   }
 
+  private boolean expireQuietly(UUID tripId) {
+    try {
+      return fsmTransit.transitGuarded(tripId, com.openride.trip.fsm.TripStatus.EXPIRED,
+          null, "SYSTEM", "expire-" + tripId + "-" + UUID.randomUUID(),
+          "(offer_expires_at IS NULL OR offer_expires_at <= now())");
+    } catch (com.openride.trip.fsm.IllegalTransitionException e) {
+      return false;
+    }
+  }
+
   private Map<UUID, Double> fetchRatings(List<UUID> ids) {
     Map<UUID, Double> out = new HashMap<>();
     for (Map<String, Object> r : trips.ratingsFor(ids)) {
@@ -168,6 +186,6 @@ public class TripMatchService {
   }
 
   private void expire(UUID tripId) {
-    trips.expireIfStaleOffer(tripId);
+    expireQuietly(tripId);
   }
 }

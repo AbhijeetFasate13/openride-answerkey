@@ -29,7 +29,10 @@ public abstract class AbstractIntegrationTest {
 
   @DynamicPropertySource
   static void datasource(DynamicPropertyRegistry registry) {
-    registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+    // F-050-02: dscacheutil returns ::1 before 127.0.0.1 on this host right now;
+    // container-mapped ports are IPv4-only, so pin the JDBC host explicitly.
+    registry.add("spring.datasource.url",
+        () -> POSTGRES.getJdbcUrl().replace("localhost", "127.0.0.1"));
     registry.add("spring.datasource.username", POSTGRES::getUsername);
     registry.add("spring.datasource.password", POSTGRES::getPassword);
     registry.add("spring.datasource.hikari.connection-timeout", () -> "2000");
