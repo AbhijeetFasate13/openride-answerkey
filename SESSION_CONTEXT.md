@@ -207,3 +207,32 @@ MIT, https://ministack.org/docs/) as the local emulator — 85 service modules +
 - Repo cloned at ~/Desktop/ministack for reference (upstream, unrelated to answer-key).
 - ⚠️ NAME COLLISION: queue line "K8s ministack (k3d)" below refers to a lightweight
   Kubernetes stack — UNRELATED to this MiniStack AWS emulator. Do not conflate.
+
+### Session 5 — 2026-08-23 (guide 030 CLOSED — clean-room PASS)
+
+Implementation + all gates measured PASSING at contract scale:
+- Spike artifact (task 1): docs/spike/concurrency-spike.md → ADR-008 (virtual
+  threads chosen; latency parity w/ Netty, mem/conn 174KB vs 73KB @1k)
+- Gateway built: WS ingest (X-Driver-Id auth-lite), global bounded queue w/
+  OLDEST-first shedding, Lua atomic monotonic-ts+GEOADD+PEXPIRE writes, coalesced
+  acks (1s) + pings (15s) + idle backstop, PG-first durable flips bypassing the
+  droppable queue, nearby = GEOSEARCH + PIPELINED hash fetches, six metrics
+- Ladder PASS: 1k/5k/10k conns — 10k held 600s, 6.007M frames, ZERO drops,
+  ingest avg ~93µs (gate ≤100ms)
+- Nearby keep-alive p99 ~10ms (gate ≤20ms) after F-030-06 N+1 fix
+- Soak 30min@5k×5k/s PASS: fds constant 5084, heap sawtooth flat, no leak
+- Drills ALL PASS (scripts/drills-g030.sh, isolated redis :6390): fail-closed
+  nearby on redis kill + clean recovery; bounded shedding no-OOM; flips 5/5
+  durable under overload; dead TCP client reaped in ping window
+- Failures F-030-01..07 logged before fixes (07 = wsContainer broke headless
+  seeder, caught BY clean-room; fixed via ConditionalOnWebApplication(SERVLET))
+- ADRs 008/009/010 filed · report Run-4 appended · annotated guide updated
+  incrementally per roadblock
+- Clean-room ~/Desktop/cr030: clone → up+seed ✓ → mvn verify 20/20 ✓ → 10k rung ✓
+
+KEY LESSONS: lsof -i :PORT first when state "vanishes" (native redis shadows
+compose loopback — F-030-03); Tomcat maxConnections default 8192 wall; PEXPIRE
+is milliseconds; wire-vs-storage status vocabularies need ONE mapping; jcmd
+Thread.dump_to_file JSON for parked VTs; rigs must count SUCCESSFUL connections.
+
+Queue: 040 matching → 050 trip FSM → 060 Kafka … (unchanged). NEVER push.
