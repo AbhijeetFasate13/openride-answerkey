@@ -45,3 +45,53 @@ first-page=10ms, last-full-page(≈depth 1000)=1ms — keyset cost flat vs depth
   reads-only isolation probe is what separated "tail jitter" from "plan problem".
 - Pool sizing (ADR-005): 5→16 changed nothing at this load; final choice 16
   (headroom for later ladder rungs; measured insensitive at 500 RPS).
+
+---
+
+# Guide 020 — Cache-mix benchmark (contracted mix: 1000 keys, top 5% take 40%)
+
+Tool: k6 v2.2.0 · constant-arrival-rate 500 rps, 45s · script: `loadtest/cache-mix.js`
+Mix (per §4 task 7 contract): universe of 1000 seeded user ids (`/tmp/g020-universe.txt`,
+regenerated via psql when missing); top 5% of keys absorb 40% of traffic, remainder
+uniform — a Zipf-ish skew, not the earlier single-hot-key approximation.
+Warm-up paced under the limiter cap or run with oversized test capacity (see below).
+
+## Run A — cache gates (limiter off via CLI overrides only)
+
+App booted with `--ratelimit.capacity=1000000 --ratelimit.refill-per-second=500000`.
+
+| Metric | Result | Gate | Verdict |
+|---|---|---|---|
+| requests | 500 rps × 45 s, checks 100% | — | ✓ |
+| cache hit ratio (actuator `cache.hit`/`cache.miss` DELTAS) | **99.96%** (22,496 hit / 8 miss) | ≥ 90% | ✓ |
+| cached reads p(99) | **0.99 ms** | ≤ 10 ms | ✓ |
+
+The 8 misses are early-warm keys expiring mid-run (TTL 300s ±10% jitter) and being
+transparently refilled from PostgreSQL — intended behavior, not churn.
+
+## Run B — rate-limit overhead gate (production limiter ON)
+
+Same mix, unique `X-Api-Key` per VU so each virtual client gets its own full bucket
+(nobody trips 429 during measurement; the 429 path is gated separately by the drill).
+
+| Metric | Result | Gate | Verdict |
+|---|---|---|---|
+| cached reads p(99) | **0.72 ms** | ≤ 10 ms | ✓ |
+| limiter overhead vs Run A | **≈ 0 ms** (B ≤ A) | ≤ 3 ms p99 | ✓ |
+
+## Method notes
+
+- Limiter interference removed for Run A only, via boot-time CLI overrides;
+  production config untouched. Rationale: the limiter has its own gates
+  (RateLimitIT + two-replica drill); at contract limits (50 burst / 25 rps refill)
+  a 500-rps benchmark would measure the 429 path, not the cache. Run B isolates
+  the filter's cost by giving every VU its own key instead.
+- Redis outlives the JVM (dev container persists keys): read actuator counters as
+  DELTAS around the measured window, never as absolutes; leftover warm keys from
+  earlier runs explain "impossible" hit counts.
+
+## Two-replica shared-budget drill
+
+`scripts/verify-guide020.sh`, 160 concurrent across :8080/:8081 sharing one Redis:
+56 allowed / 104 rejected with correct `X-RateLimit-*` + `Retry-After` headers,
+rejections split 54/50 across replicas — shared Redis bucket confirmed.

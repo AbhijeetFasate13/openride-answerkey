@@ -191,3 +191,79 @@ systematic design+ops 2 (F-07/08) · security issues 0
 3. Load co-location (generator+SUT one laptop) — absolute numbers are machine-
    relative; the *iteration deltas* carry the signal
 4. Guides 020–140 remain queued (SESSION_CONTEXT.md)
+
+---
+
+# Validation Run 3 — Guide 020 (Caching & Rate Limiting)
+
+Date: 2026-08-23 · Original: ORIGINAL_GUIDE_020.md (SHA256-pinned, unchanged)
+
+## Executive summary
+
+**All seven contracted behaviors implemented and every acceptance gate measured
+PASSING — including the stampede gate, the two-replica shared-budget drill, and all
+three §3 non-functional gates with wide margins.** Redis cache-aside (user 300s±10%,
+driver 120s, negative driver 60s), single-flight, Lua token-bucket limiter with
+contracted headers: p99 0.99ms cached reads (gate ≤10ms), hit ratio 99.96% under the
+contracted skewed mix (gate ≥90%), limiter overhead ≈0ms p99 (gate ≤3ms). Unlike runs
+1–2, validation surfaced **no guide errors** — all six failures were implementer or
+environment issues, two of them a recurring "submission count ≠ concurrency" harness
+mistake class worth teaching explicitly.
+
+## Findings summary (full detail in FAILURE_LOG F-020-01…06)
+
+| ID | Class | Essence |
+|---|---|---|
+| F-020-01 | Impl mistake (+withdrawn misdiagnosis) | Wrong `@Primary` import blamed on corrupted jar; checksums proved artifact authentic before any purge |
+| F-020-02 | Impl mistake | SingleFlight leader swallowed its own loader exception → returned null while waiters errored correctly |
+| F-020-03 | Impl mistake in harness (guide silent) | Stampede gate conflated submission count with concurrency; ~1ms loader lets arrivals outlive the flight → deterministic loader-delay seam added |
+| F-020-04 | Impl mistake ×2 | Mixed-type Lua reply (`number` vs `tostring`) made limiter reject 100%; filter hardcoded X-RateLimit-Limit |
+| F-020-05 | Impl mistake in harness | Sequential drill curls (~15/s) fired below refill (25/s) → bucket never emptied; parallel firing fixed |
+| F-020-06 | Environment/tooling | Exported COMPOSE_PROJECT_NAME hijacked later compose commands; Makefile now pins `-p compose` |
+
+Contract quirk A-203 (pre-registered, not a failure): invalidation contract references
+mutation paths that don't exist yet (only creates); evict hooks wired at
+register/addVehicle, PATCH-case deferred until update endpoints exist.
+
+## Failure statistics
+
+Total 6 · guide-caused **0** · impl mistakes 4 (F-01,F-02,F-03,F-04) · harness
+concurrency-class 2 (F-03,F-05) · environment 1 (F-06) · security issues 0
+
+## Critical for new developers
+
+1. F-020-02 — single-flight error propagation: leader vs waiter paths must share one flow
+2. F-020-03/05 — "N concurrent requests" gates are untestable without timing control;
+   sequential loops ≠ bursts
+3. F-020-04 — mixed-type Lua replies silently break every consumer comparison
+
+## Evidence highlights
+
+- Benchmark (contracted mix, universe 1000 / top 5% take 40% @ 500 rps, 45s):
+  Run A (limiter off via CLI overrides) p99 **0.99ms**, hit ratio **99.96%**
+  (22,496 hit / 8 miss deltas), checks 100%
+- Run B (production limiter ON, unique X-Api-Key per VU): p99 **0.72ms** →
+  limiter overhead ≈ 0 (gate ≤3ms). docs/loadtest/BASELINE.md
+- Stampede IT: expired hot key + 1000 readers → exactly 1 DB load (loader-delay seam)
+- Negative cache: repeated bogus-driver 404s → 1 load within TTL
+- Two-replica drill `scripts/verify-guide020.sh`: 56 allowed / 104 rejected,
+  correct X-RateLimit-* + Retry-After, rejections split 54/50 across replicas
+- Suite: 9 IT classes / 15 tests green (`mvn -pl app -am verify`)
+- ADRs filed: ADR-006 (cache strategy & TTL policy), ADR-007 (rate-limit algorithm)
+
+## Remaining limitations
+
+1. Remote CI still unverifiable (no-push constraint)
+2. Clean room shares warm ~/.m2 (cold-cache fetch not exercised)
+3. Single-flight scope is per-JVM (A-206); distributed variant deferred to guide 040
+4. Redis-down behavior (A-208): cache falls through to DB, limiter fails-open —
+   revisited properly in the resilience stage (085)
+5. Guides 030–140 remain queued (SESSION_CONTEXT.md)
+
+## Verdict
+
+Guide 020: **clean — no guide defects found; usable as written.** The forcing problems
+are well-chosen and the gates genuinely discriminating (they caught two distinct
+harness-mistake classes). Recommended guide edit (minor only): state HOW "1000
+concurrent readers" should be made simultaneous when testing single-flight, since the
+gate's "exactly 1 load" assertion depends on it.

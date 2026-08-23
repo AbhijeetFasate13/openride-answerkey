@@ -96,3 +96,58 @@ name "compose" (containers compose-postgres-1 / compose-redis-1).
   Flyway migrations (self-deadlock, F-010-08); when bash-tool commands time out,
   hunt orphaned child JVMs before retrying.
 - Queue: 020 next (caching) → 030 realtime (needs WS rig) → 040 matching…
+
+### Session 3 — 2026-08-23 (guide 020, ~90% complete — HANDOFF TO SESSION 4)
+
+**Status:** Guide 020 implementation and ALL acceptance gates measured and PASSING.
+Committed through "guide010 validation complete" + partial guide-020 work (uncommitted
+changes remain: BASELINE.md g020 section needs rewrite, cache-mix.js regenerated,
+[rl] log line removed, ADR-006/007 written but not yet committed).
+
+**What is done (verified this session):**
+- Redis cache-aside (user 300s±10%, driver 120s, negative driver 60s), SingleFlight,
+  Lua token-bucket limiter, RateLimitFilter with contracted headers.
+- All ITs green after cleanup: 9 classes / 15 tests, 0 failures (`mvn -pl app -am verify`).
+- Two-replica drill `scripts/verify-guide020.sh` PASS (56 allowed / 104 rejected,
+  split 54/50 across :8080/:8081).
+- **Benchmark (CONTRACTED mix — universe 1000 keys, top 5% take 40%, 500 rps, 45s):**
+  - Run A (limiter off via CLI overrides): p99 **0.99ms**, ratio **99.96%**
+    (22496 hit / 8 miss deltas), checks 100%.
+  - Run B (production limiter ON, unique X-Api-Key per VU): p99 **0.72ms** →
+    limiter overhead ≈ 0 (gate ≤3ms). All three §3 non-functional gates PASS.
+- ADR-006 (cache strategy) + ADR-007 (rate limiting) written in docs/adr/.
+- `[rl]` diagnostic log + unused Logger removed from TokenBucketRateLimiter.
+
+**REMAINING WORK for session 4 (in order):**
+1. **Rewrite the guide-020 section at the bottom of `workspace/docs/loadtest/BASELINE.md`**
+   — it currently documents an EASIER mix (95/5 single-hot-key @ 400rps) that predates
+   implementing the contracted mix. Replace with Run A/B numbers above; keep the method
+   notes (limiter-override rationale, Redis-persistence caveat) and drill paragraph;
+   add Run B overhead row.
+2. Write `ANNOTATED_GUIDE_020.md` at repo root — follow ANNOTATED_GUIDE_010.md format;
+   annotate F-020-01(+correction)→§4 task1, F-020-02/03→task5/§5 stampede gate,
+   F-020-04→task6, F-020-05→§5 rate-limit drill, F-020-06→harness hygiene; note
+   contract quirk A-203 from PROTOCOL_NOTES_020.md (invalidation contract references
+   mutation paths that don't exist yet — only creates; evict wired at register/addVehicle).
+3. Append VALIDATION_REPORT.md "Run 3" section (mirror Run 2 structure; verdict PASS).
+4. Clean-room verification (protocol phase 11): fresh clone of workspace into
+   ~/Desktop/cr020/, run make up + migrate + seed + verify-guide020.sh + mvn verify.
+   MUST unset COMPOSE_PROJECT_NAME or rely on Makefile's `-p compose` pin (F-020-06);
+   port 5432 exclusivity: stop dev stack first if compose conflicts.
+5. Final local commit(s). NEVER push openride-answerkey.
+
+**Environment gotchas learned this session (add to your mental model):**
+- macOS has NO `setsid`; plain `nohup java -jar ... &` DOES survive across tool calls.
+- The app's own limiter throttles warm-up scripts (cap 50/refill 25): pace warm-ups OR
+  boot with `--ratelimit.capacity=1000000 --ratelimit.refill-per-second=500000`.
+- **Redis outlives the JVM** (dev container persists keys): read actuator counters as
+  DELTAS around a measured window, never absolutes; leftover warm keys from earlier
+  runs explain "impossible" hit counts.
+- Benchmark ids live in /tmp/g020-universe.txt (1000 seeded user ids), regenerated via
+  psql if missing; loadtest/cache-mix.js embeds them and supports RATE / DURATION /
+  RATE_KEY_MODE env vars.
+- App instance pid 88906 may still be running on :8080 with production config — kill
+  before clean-room app boot.
+
+**Failure IDs:** F-001..006 (g000), F-010-01..08 (g010), F-020-01..06 (g020).
+Queue unchanged: 030 realtime next → 040 matching → 050 trip FSM …

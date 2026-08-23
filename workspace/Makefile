@@ -1,4 +1,4 @@
-COMPOSE := docker compose -f deploy/compose/dev.yml
+COMPOSE := docker compose -p compose -f deploy/compose/dev.yml
 
 .DEFAULT_GOAL := help
 .PHONY: help up down ps logs nuke run test verify-env

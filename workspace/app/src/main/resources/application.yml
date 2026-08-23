@@ -19,3 +19,13 @@ logging:
   structured:
     format:
       console: logstash
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+
+ratelimit:
+  capacity: 50
+  refill-per-second: 25

@@ -286,3 +286,96 @@ Recorded per protocol rule 7 (never hide recovery).
   concerns); always `pkill -9` stray seed JVMs before retrying; seeder left as-is.
 - **Verification:** fresh DB → make seed completes; suite green; no lock waits in
   pg_stat_activity.
+## F-020-01 — Corrupted ~/.m2 artifact: spring-beans-6.2.9.jar missing Primary.class
+
+- **Guide section/step:** §4 task 1 (adding Redis dependency triggered full recompile;
+  unrelated existing code then failed to resolve `@Primary`).
+- **What was expected:** clean compile.
+- **Actually happened:** `cannot find symbol: class Primary … location: package
+  org.springframework.beans.factory.annotation` on a file that compiled for days.
+  `unzip -l spring-beans-6.2.9.jar | grep Primary` → **0 matches**: the cached jar is
+  truncated/corrupt.
+- **Classification:** Environment/dependency drift (corrupted local repository
+  artifact), not a guide issue.
+- **Minimal correction:** purge `~/.m2/repository/org/springframework/spring-beans/6.2.9/`
+  and rebuild (Maven re-downloads; verify with `unzip -l | grep -c Primary` ≥ 1).
+- **Should the guide have anticipated this?** No — but the annotated guide should
+  teach the diagnostic (`unzip -l`) because "cannot find symbol" on a famous class
+  sends people chasing ghosts.
+- **Verification:** clean compile green afterwards.
+
+## F-020-01 CORRECTION (protocol rule 13) — misdiagnosis withdrawn
+
+Checksum verification (`sha1 e3b86115…` == published) proved the jar is authentic;
+spring-beans 6.2.9 legitimately contains no `Primary.class` because **`@Primary`
+lives in `org.springframework.context.annotation`**, and my code imported the
+nonexistent `beans.factory.annotation.Primary` from day one.
+Reclassification: Implementation mistake (wrong import), NOT corrupted artifact.
+The `unzip -l` diagnostic remains useful, but checksums must precede purge decisions.
+Fix: correct the import. Verification: compile green.
+## F-020-02 — SingleFlight leader swallowed its own loader exception (returned null)
+
+- **Guide section/step:** §4 task 5 (single-flight implementation).
+- **What was expected:** every concurrent caller receives either the value or the
+  loader's exception.
+- **Actually happened:** diagnostic capture (`RETURNED value=null`) proved the LEADER
+  path completed the slot with the error but then read `.value()` from a normally-
+  completed future and returned null; only WAITERS propagated the error.
+- **Classification:** Implementation mistake.
+- **Minimal correction:** unified flow — leader loads, completes slot, rethrows own
+  error explicitly; waiters join and unwrap. Diagnostics removed after proof.
+- **Why it works:** single code path per role; error state can no longer masquerade
+  as a successful null.
+- **Verification:** SingleFlightTest green incl. 1000-thread single-load + all-waiters-
+  see-exception cases.
+## F-020-03 — Stampede gate conflated submission count with true concurrency
+
+- **Guide section/step:** §4 task 8 / §5 stampede gate ("1000 concurrent readers →
+  exactly 1 load").
+- **What was expected:** one DB load for 1000 readers.
+- **Actually happened:** 11 loads. Cause: with a ~1ms real loader, thread-pool
+  scheduling spread arrivals well past the key-repopulation instant; single-flight
+  coalesces only OVERLAPPING misses — late arrivals are legitimately fresh lookups.
+- **Classification:** Implementation mistake in the test harness (guide silent on how
+  to guarantee simultaneity).
+- **Minimal correction:** deterministic test seam — `user-cache-loader-delay-ms`
+  property sleeps the miss-path load under test only; stampede IT pins it at 250ms so
+  all 1000 HTTP arrivals overlap the single flight; unit test widened to 1200ms.
+- **Verification:** stampede IT asserts loads==1 stably across repeats.
+## F-020-04 — Mixed-type Lua reply made the limiter reject 100% of requests
+
+- **Guide section/step:** §4 task 6 (token bucket in Redis, atomic).
+- **What was expected:** allow until capacity exhausted.
+- **Actually happened:** EVERY request got 429 even with capacity=1,000,000
+  (caught by UserFlowIT after limiter activation; the oversized test-capacity override
+  turned an invisible invariant violation into a loud one). Root cause: Lua returned
+  `{allowed(number), tostring(remaining), tostring(reset)}` — Spring's script
+  deserialization delivered `allowed` as Long while Java compared
+  `"1".equals(result.get(0))` against a String → permanent mismatch → reject-all.
+  Secondary: filter hardcoded X-RateLimit-Limit to "50" instead of the configured value.
+- **Classification:** Implementation mistake ×2.
+- **Minimal correction:** `tostring(allowed)` in Lua; filter reads configured capacity.
+- **Verification:** RateLimitIT burst/refill green; other ITs unaffected under 1M cap.
+## F-020-05 — Drill burst fired below refill rate (sequential curls ≠ exhaustion)
+
+- **Guide section/step:** §5 two-replica shared-budget gate (drill harness).
+- **What was expected:** ~50 allowed then 429s on both replicas.
+- **Actually happened:** 70/70 allowed — 70 sequential curls ≈ 15 req/s, UNDER the
+  25/s refill; token bucket correctly never emptied. Same class of harness mistake as
+  F-020-03 (submission vs concurrency), now in shell form.
+- **Minimal correction:** parallel firing of 160 requests (python ThreadPool across
+  both ports) so arrival rate (~200/s) dwarfs refill; assert combined allowed ≤ 90,
+  rejected > 0, and BOTH ports produced 429s.
+- **Verification:** drill green; dev-only single-instance behavior unchanged.
+## F-020-06 — Exported COMPOSE_PROJECT_NAME hijacked all later compose commands
+
+- **Guide section/step:** harness hygiene discovered during §4 task 1 round-trip prep.
+- **What happened:** an `export COMPOSE_PROJECT_NAME=cr010` from clean-room isolation
+  persisted in the long-lived agent shell; every later `make up`/`make seed`
+  transparently targeted the *clean-room* project (and its port), causing
+  "port already allocated" hangs and wrong-database seeds.
+- **Classification:** Environment/tooling issue (agent shell state), with a repo-side
+  hardening fix: pin the project name in the Makefile's COMPOSE variable.
+- **Minimal correction:** `COMPOSE := docker compose -p compose -f deploy/compose/dev.yml`;
+  scripts keep working regardless of ambient env.
+- **Verification:** make up brings up compose-* containers even with hostile env.
