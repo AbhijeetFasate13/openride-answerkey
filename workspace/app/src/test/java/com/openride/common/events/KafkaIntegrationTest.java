@@ -25,5 +25,7 @@ public abstract class KafkaIntegrationTest extends AbstractIntegrationTest {
     registry.add("spring.kafka.bootstrap-servers",
         () -> KAFKA.getBootstrapServers().replace("PLAINTEXT://", "")
             .replaceFirst("localhost", "127.0.0.1"));
+    // undo the pom-wide brokerless defaults for Kafka-backed tests
+    registry.add("events.publish-enabled", () -> "true");
   }
 }

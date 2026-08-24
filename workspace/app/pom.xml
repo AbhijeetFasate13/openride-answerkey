@@ -120,7 +120,25 @@
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <systemPropertyVariables>
+            <!-- F-060-12: test JVMs must never reach a live dev broker;
+                 Kafka ITs override via @DynamicPropertySource (outranks sysprops) -->
+            <spring.kafka.bootstrap-servers>127.0.0.1:1</spring.kafka.bootstrap-servers>
+            <events.publish-enabled>false</events.publish-enabled>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <systemPropertyVariables>
+            <spring.kafka.bootstrap-servers>127.0.0.1:1</spring.kafka.bootstrap-servers>
+            <events.publish-enabled>false</events.publish-enabled>
+          </systemPropertyVariables>
+        </configuration>
         <executions>
           <execution>
             <goals>

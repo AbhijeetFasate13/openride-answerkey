@@ -39,7 +39,7 @@ class TripFsmPropertyTest {
     JDBC = new JdbcTemplate(ds);
     var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
     TRANSIT = new TransitService(JDBC, tx, 0,
-        new IntentExecutor(JDBC, tx, 0,
+        new IntentExecutor(JDBC, tx, 0, false,
             new org.springframework.beans.factory.ObjectProvider<
                 com.openride.common.events.EventPublisher>() {
               @Override

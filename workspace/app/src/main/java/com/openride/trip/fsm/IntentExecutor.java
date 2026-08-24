@@ -23,14 +23,17 @@ public class IntentExecutor {
   private final TransactionTemplate tx;
   private final long pauseMs;
   private final EventPublisher publisher;
+  private final boolean publishEnabled;
 
   public IntentExecutor(JdbcTemplate jdbc, TransactionTemplate tx,
       @Value("${fsm.intent-pause-ms:0}") long pauseMs,
+      @Value("${events.publish-enabled:true}") boolean publishEnabled,
       org.springframework.beans.factory.ObjectProvider<EventPublisher> publisher) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.pauseMs = pauseMs;
     this.publisher = publisher.getIfAvailable();
+    this.publishEnabled = publishEnabled;
   }
 
   public void record(UUID tripId, String kind, String payload, String dedupKey) {
@@ -82,7 +85,10 @@ public class IntentExecutor {
   private void performEffect(String kind, String payload) {
     switch (kind) {
       case "NOTIFICATION" -> System.out.println("[intent] notification effect: " + payload);
-      case "PUBLISH_TRIP_EVENT" -> publishTripEvent(payload);
+      case "PUBLISH_TRIP_EVENT" -> {
+        if (!publishEnabled) return; // F-060-14: test JVMs run brokerless
+        publishTripEvent(payload);
+      }
       default -> System.out.println("[intent] unknown-kind effect " + kind + ": " + payload);
     }
   }

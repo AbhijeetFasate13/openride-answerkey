@@ -1252,3 +1252,61 @@ still admits exactly one winner per transition.
 - **Minimal correction:** set AUTO_OFFSET_RESET_CONFIG=earliest explicitly in
   the custom factory (matching the yml contract).
 - **Verification:** full verify green; trio order rerun green ×2.
+
+## F-060-12 — Non-Kafka ITs leak onto the LIVE compose broker: test contexts
+  defaulted spring.kafka.bootstrap-servers to 127.0.0.1:9092
+
+- **Guide section/step:** §4 task 8 replay-safety gate, clean-room run.
+- **What happened:** replay drill measured notifications 26000 → 26002 (+2).
+  The two rows were trip.driver_assigned + trip.started inserted at the same
+  millisecond DURING the post-replay drain — they are a TripLifecycleIT-style
+  FSM walk. Root cause: every IT extending AbstractIntegrationTest inherits
+  application.yml's default bootstrap 127.0.0.1:9092 = the LIVE compose
+  broker whenever the dev stack is up. Those cached contexts' producers
+  published real FSM events onto the dev trip.events (and their consumers
+  joined the dev notification group), where they sat uncommitted until a
+  drill boot drained them — landing AFTER the replay drill's baseline count.
+  Same mechanism explains the steadily growing "scanned=" numbers across
+  dev-room drill reruns (topic accumulating foreign test events).
+- **Classification:** Environment/test-harness isolation defect (tests
+  reaching infrastructure outside their containers).
+- **Minimal correction:** AbstractIntegrationTest pins
+  spring.kafka.bootstrap-servers to a dead address (127.0.0.1:1) by default;
+  KafkaIntegrationTest's subclass @DynamicPropertySource overrides it with
+  the mapped TC port (superclass dynamic properties run first, subclass
+  wins). Result: non-Kafka ITs cannot see ANY broker; Kafka ITs unaffected.
+- **Verification:** clean-room drills rerun green incl. exact-count replay
+  safety.
+
+## F-060-13 — Isolation overreach: base-class dead bootstrap BEAT the subclass
+  real broker; all TC-Kafka ITs lost their connection
+
+- **Guide section/step:** F-060-12 correction ripple (§4 task 1–4 ITs).
+- **What happened:** after pinning spring.kafka.bootstrap-servers=127.0.0.1:1
+  in AbstractIntegrationTest, KafkaRoundTripIT failed "Send failed":
+  KafkaIntegrationTest's own @DynamicPropertySource did NOT override the
+  base's registration — same-key @DynamicPropertySource precedence across the
+  hierarchy resolved in favor of the BASE class, not the subclass as assumed
+  (documented ordering is subtler than "subclass wins").
+- **Classification:** Implementation mistake (wrong precedence assumption).
+- **Minimal correction:** make the base's dead-address pin CONDITIONAL —
+  apply only when the concrete test does NOT extend KafkaIntegrationTest
+  (isAssignableFrom check); no same-key competition remains.
+- **Verification:** workspace full suite + clean-room rerun green.
+
+## F-060-14 — Dead-broker default turned every intent publish into a 5 s stall:
+  MatchingPipelineIT offers expired before acceptance
+
+- **Guide section/step:** F-060-12 correction ripple (full suite).
+- **What happened:** with bootstrap pinned to 127.0.0.1:1, EventPublisher's
+  sync send blocks for its full 5 s timeout (metadata never arrives), so
+  EVERY FSM transition in non-Kafka ITs stalled seconds inside
+  afterCommit intent execution; the matching pipeline's 15 s offer timeout
+  expired mid-walk → trip EXPIRED instead of MATCHING.
+- **Classification:** Implementation mistake (test isolation without an
+  off-switch for the effect it isolates).
+- **Minimal correction:** `events.publish-enabled` flag (default true,
+  honored in publishTripEvent before any blocking work); test JVMs set it
+  false via the same pom systemPropertyVariables; KafkaIntegrationTest
+  re-enables explicitly via @DynamicPropertySource.
+- **Verification:** full suite green; clean-room rerun green.
