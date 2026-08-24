@@ -297,3 +297,44 @@ hand-rolled generator instead).
 
 Queue: **060 Kafka next** (Testcontainers kafka; ordering/rebalance drills)
 → 070 Outbox → 080 Payments → … NEVER push answerkey.
+
+### Session 8 — 2026-08-24 (guide 060 CLOSED — clean-room PASS)
+
+Guide 060 (Event Backbone / Kafka) validated end-to-end, all phases:
+- ORIGINAL pinned (4606da8f…); PROTOCOL_NOTES_060 pre-registered A-601…A-614
+- compose kafka (apache/kafka KRaft, advertised 127.0.0.1:9092) + TC
+  ConfluentKafkaContainer for ITs (org.testcontainers.kafka.KafkaContainer
+  cannot boot apache/kafka — F-060-03)
+- Envelope contract: UuidV7 hand-rolled, validator w/ all-violations listing,
+  EventPublisher sync acks=all + idempotent, TopicTopology 6 partitions
+- ALL FSM edges + creation publish via durable intents (PUBLISH_TRIP_EVENT);
+  trip.requested fires at creation in matching flow; legacy g050 NOTIFICATION
+  intent kept untouched
+- Notification consumer group "notification": MANUAL_IMMEDIATE acks AFTER
+  handling, PK(event_id) dedup, poison-pill policy (unparseable →
+  ack+count kafka.notifications.malformed; transient → unacked)
+- Lag gauges kafka.consumer.lag{topic,partition,group} from broker-side
+  committed-vs-end offsets every 10 s
+- Replay CLI: profile "replay" runner re-publishes same envelopes onto the
+  SAME topic filtered by occurred_at ≥ FROM; `make replay TOPIC= FROM=`
+- Gates ALL PASS: ordering across producer restarts (1000 evts / 4 restarts /
+  strict order), cross-key inversions observed+explained, duplicate delivery
+  →1 row, rebalance kill -9 mid-stream → zero loss 6000/6000, lag max=27506
+  visible in /metrics, replay safety exact-count unchanged
+- Failures F-060-01..14 logged BEFORE fixes (11 impl incl. harness id shapes,
+  2 env/timing, 1 dep/tooling; ZERO guide errors — verdict CLEAN)
+- ADRs 015/016/017 filed · journal docs/spike/rebalancing-journal-g060.md
+- Clean-room cr060 PASS: seed exact + suite 36 IT green + drills 8/8
+- SYNC executed: openride guide 060 field reports ALL ids (commit 1073902)
+
+KEY LESSONS: @ConditionalOnBean is useless on component-scanned beans (bean-
+condition ordering); overriding Boot's auto-config factory drops its yml
+defaults property-by-property (auto.offset.reset!); one malformed record =
+infinite redelivery without an error taxonomy; test JVMs must DENY outside
+infrastructure by default — pom systemPropertyVariables deny-all +
+@DynamicPropertySource allow-list per Kafka IT (same-key DynamicPropertySource
+ordering across class hierarchy is unreliable); republish-while-scanning
+replay self-amplifies — budget the scan window.
+
+Queue: **070 Outbox next** (fault-injector tooling; E-1/E-2/E-3 activations;
+closes ADR-017's windows) → 080 Payments → … NEVER push answerkey.
