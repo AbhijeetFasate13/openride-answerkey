@@ -121,3 +121,22 @@ All measured PASS (run 7, 2026-08-24):
 - ADRs filed: ADR-015 (topology/partition math), ADR-016 (producer
   reliability), ADR-017 (dual-write gap w/ exact failure windows).
 - Journal: docs/spike/rebalancing-journal-g060.md.
+
+### Task 7/8 + §5 gates (drills)
+- ⚠️ **F-060-08/08b** — drill emitters produced malformed event_ids (and later
+  bare-32-hex aggregate_ids, F-060-09); the consumer's retry-everything error
+  policy turned them into partition-blocking poison pills. Fix: real UUIDv7
+  shapes asserted at generation + ack/count for unparseable records
+  (`kafka.notifications.malformed`), unacked only for transient failures.
+- ⚠️ **F-060-10/11** — duplicate-delivery IT: fixed await window flaked under
+  load; the REAL bug was the custom ConsumerFactory dropping
+  auto.offset.reset=earliest (client default latest silently skips pre-join
+  sends). Suite-order changes behavior ⇒ suspect context caching, not timing.
+- ⚠️ **F-060-12/13/14** — non-Kafka ITs leaked onto the LIVE compose broker
+  (yml default = dev kafka), skewing drill baselines (+2 phantom rows in
+  clean-room replay gate); pinning bootstrap dead in the base class then beat
+  the subclass TC override (unreliable same-key @DynamicPropertySource order)
+  and stalled publishes 5 s each, expiring matching offers. Final shape: pom
+  systemPropertyVariables default all test JVMs to a dead broker AND disable
+  publishing; KafkaIntegrationTest re-enables both via @DynamicPropertySource
+  (documented to outrank system properties).

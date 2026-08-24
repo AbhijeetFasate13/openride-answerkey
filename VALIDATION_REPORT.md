@@ -476,3 +476,67 @@ precise enough that every failure this run was implementer/environment-caused
 — the strongest guide of the six so far. The forcing problem does its job:
 both T-2 and T-3 gates are genuinely load-bearing, and the DB-trigger backstop
 (ADR-013 "both") is what makes the FSM survivable against non-app writers.
+
+---
+
+# Validation Run 7 — Guide 060 (Event Backbone / Kafka)
+
+Date: 2026-08-24 · Original pinned `4606da8f…2365` · Clean room `~/Desktop/cr060` @ 542872b+
+
+## What was validated
+
+Kafka as event backbone on the g050 codebase: contracted envelope (uuid-v7,
+validated, shared producer wrapper acks=all + idempotent), topics trip.events /
+driver.events @ 6 partitions, all FSM edges + creation publishing through the
+durable-intent path (PUBLISH_TRIP_EVENT kind), notification consumer group
+(manual acks after handling, idempotent insert by event_id PK), per-topic/
+partition consumer-lag gauges at /metrics, replay CLI (`make replay TOPIC=
+FROM=`), ordering proofs, rebalance/replay/lag drills, three ADRs.
+
+## Gates
+
+| Gate | Result |
+|---|---|
+| Per-key ordering across producer restarts | PASS — 1000 events, 4 mid-stream producer restarts, consumed sequence exactly 0..999 in one partition |
+| Cross-key reordering observed + explained | PASS — 1000 distinct keys over ≥2 partitions; strict inversions found in merged stream (keys hash independently; partitions order only themselves) |
+| Duplicate-delivery → zero duplicate effects | PASS — literal double publish → exactly 1 notifications row (PK event_id); replay redelivery of 35k+ events → count unchanged |
+| Rebalance drill timeline | PASS — kill -9 consumer A mid-stream (@2k in flight) → B re-assigned → drained to zero lag → 6000/6000 rows, zero loss |
+| Lag visible in /metrics under load | PASS — 30k burst w/ frozen group → `kafka.consumer.lag{topic,partition,group}` max=27506 via /actuator/metrics; tag breakdown queryable |
+| Replay tool works + proves safety | PASS — `make replay` republished; notifications count exactly unchanged (dev 62000, clean-room 104002) |
+| ADRs | ADR-015 (topology + throughput math), ADR-016 (acks=all + idempotence), ADR-017 (dual-write gap with exact failure windows) |
+
+Suite: **36 IT green** incl. round-trip, e2e walk (full legal chain → ordered
+contracted events), duplicate delivery, both ordering proofs; units incl.
+envelope validation 7/7. Clean-room: seed exact (10k/2k/3k/50k) + suite green
++ **drills 8/8**.
+
+## Failures (all logged before fixes)
+
+14 logged (F-060-01…14): 10 implementation mistakes (compile API shapes ×1,
+bean-condition misuse, FSM-walk skip, FK ripples ×2, poison-pill taxonomy,
+harness id shapes ×3, dropped auto-offset-reset, isolation ripples ×3),
+3 environment/timing (SingleFlight race family, redelivery window),
+1 dependency/tooling (TC KafkaContainer vs apache/kafka image). Guide itself:
+**ZERO guide-caused failures** — cleanest contract so far alongside guide 050.
+
+Notable catches by the infrastructure built in earlier guides: the FSM
+rejected an illegal test walk (F-060-05, F-050-03 family); intent durability
+made publish-loss windows explicit enough to name in ADR-017; the F-050-02
+127.0.0.1 rule prevented a whole class of TC connection failures.
+
+## Remaining limitations
+
+- Dual-write gap open until guide 070 outbox (ADR-017 names the three exact
+  windows); replay recovers only events that reached the log.
+- Malformed records are acked+counted, not dead-lettered.
+- Replay CLI scans under a 60 s deadline — republishing while scanning is
+  self-amplifying; long topics get partial scans (safety unaffected).
+- driver.online/offline/offer_declined: topic + envelope support only;
+  no producers wired this guide (A-610).
+
+## Verdict
+
+Guide 060 verdict: **CLEAN** — zero guide-caused failures. Usable as written;
+the traps are all environmental (Testcontainers/image matrix, bean conditions,
+test-isolation blast radius). Field reports folded back into openride guide
+060 (commit 1073902).
