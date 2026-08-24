@@ -58,3 +58,25 @@ matching:
   strategy: S1
   offer-timeout-seconds: 15
   lease-millis: 15000
+
+# Guide 060 — event backbone (acks=all + idempotence justified in ADR-016)
+spring.kafka:
+  bootstrap-servers: ${KAFKA_BOOTSTRAP:127.0.0.1:9092}
+  producer:
+    acks: all
+    properties:
+      enable.idempotence: true
+      max.in.flight.requests.per.connection: 5
+  consumer:
+    auto-offset-reset: earliest
+    enable-auto-commit: false
+    key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+  listener:
+    ack-mode: manual_immediate
+
+events:
+  partitions: 6
+  notification-group: notification
+  send-timeout-ms: 5000
+  lag-refresh-ms: 10000

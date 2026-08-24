@@ -88,6 +88,13 @@ class SingleFlightTest {
                       key,
                       () -> {
                         loads.add(1);
+                        // F-060-07b: an instantly-throwing loader finishes before
+                        // slower threads register, so a second flight is LEGAL.
+                        // Hold the window open so all four genuinely overlap.
+                        try {
+                          Thread.sleep(250);
+                        } catch (InterruptedException ignored) {
+                        }
                         throw new IllegalStateException("db exploded");
                       });
                 } catch (Throwable e) {

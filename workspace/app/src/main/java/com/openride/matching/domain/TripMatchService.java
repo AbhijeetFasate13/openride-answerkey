@@ -35,6 +35,7 @@ public class TripMatchService {
   private final ReservationStrategy strategy;
   private final LocationStore locationStore;
   private final com.openride.trip.fsm.TransitService fsmTransit;
+  private final com.openride.trip.fsm.IntentExecutor fsmIntents;
   private final long offerTimeoutSeconds;
 
   /** tripId → remaining scored candidates, in order. */
@@ -43,6 +44,7 @@ public class TripMatchService {
   public TripMatchService(TripDao trips, CandidateGenerator generator, Scorer scorer,
       ReservationStrategy strategy, LocationStore locationStore,
       com.openride.trip.fsm.TransitService fsmTransit,
+      com.openride.trip.fsm.IntentExecutor fsmIntents,
       @Value("${matching.offer-timeout-seconds:15}") long offerTimeoutSeconds) {
     this.trips = trips;
     this.generator = generator;
@@ -50,6 +52,7 @@ public class TripMatchService {
     this.strategy = strategy;
     this.locationStore = locationStore;
     this.fsmTransit = fsmTransit;
+    this.fsmIntents = fsmIntents;
     this.offerTimeoutSeconds = offerTimeoutSeconds;
   }
 
@@ -74,6 +77,13 @@ public class TripMatchService {
       // FK to users failed == unknown rider; saves a SELECT round-trip per create
       throw new com.openride.common.problems.UnprocessableEntityException("unknown rider");
     }
+    // guide 060: trip.requested leaves via the same durable-intent path as
+    // every other contracted event (no surrounding tx — publish immediately;
+    // crash before publish is covered by startup recovery).
+    fsmIntents.record(tripId, "PUBLISH_TRIP_EVENT",
+        "{\"event_type\":\"trip.requested\",\"aggregate_id\":\"trip_" + tripId + "\"}",
+        "publish:create-" + tripId);
+    fsmIntents.executePendingForTrip(tripId);
     fsmTransit.transit(tripId, com.openride.trip.fsm.TripStatus.MATCHING, "SYSTEM",
         "create-" + tripId);
 

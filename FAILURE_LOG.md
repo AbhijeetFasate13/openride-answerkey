@@ -1037,3 +1037,218 @@ still admits exactly one winner per transition.
   contracted headers, post-sleep refill recovery). Debug instrumentation
   removed from main sources; the fail-open WARN log kept (hygiene).
 - **Verification:** RateLimitIT PASS ×3 consecutive runs.
+
+## F-060-01 — First g060 build: five compile errors across the new events code
+
+- **Guide section/step:** §4 tasks 1–2/5/8 (new Kafka wiring) — my code.
+- **What happened:** first `mvn compile` of the event-backbone sources failed
+  with five distinct type errors: (a) spring-kafka's `SendResult` is NOT a
+  `RecordMetadata` — blocking send returns SendResult and metadata lives at
+  `.getRecordMetadata()`; (b) `ConcurrentKafkaListenerContainerFactoryConfigurer.configure`
+  inferred `<Object,Object>` against my typed factory variable; (c)
+  Spring's `KafkaAdmin` has no `describeConsumerGroups` (that API belongs to
+  raw `AdminClient`) — and the call was dead weight anyway; (d)
+  `Gauge.builder(...).register()` returns a `Gauge`, not the backing
+  `AtomicLong`, so it cannot be the value of `computeIfAbsent`; (e) missing
+  `java.time.Duration` import in Replayer.
+- **Classification:** Implementation mistakes (API-shape assumptions), one batch.
+- **Minimal correction:** (a) unwrap getRecordMetadata(); (b) skip the Boot
+  configurer, wire container factory directly from ConsumerFactory +
+  MANUAL_IMMEDIATE ack mode; (c) delete dead group-existence probe;
+  (d) cache the AtomicLong in the map, register the gauge around it once,
+  then set(); (e) import Duration.
+- **Verification:** next compile green.
+
+## F-060-02 — Publish-intent rows inherit the V4 FK on trips; MatchingPipelineIT
+  unseed() would hit the same DataIntegrityViolation class as F-050-07
+
+- **Guide section/step:** §4 task 3 wiring ripple onto existing suites
+  (found by inspection BEFORE running the suite).
+- **What happened:** every contracted transition now also writes a
+  pending_intents row ("publish:*" dedup), and V4 gave pending_intents a
+  FK to trips(id) — so MatchingPipelineIT.unseed()'s `DELETE FROM trips`
+  (which already needed the F-050-07a fix of deleting trip_transitions
+  first) will be blocked by surviving intent rows.
+- **Classification:** Implementation mistake (test cleanup not updated for
+  new schema rows) — same recurring family as F-016-era ripples/F-050-07a.
+- **Minimal correction:** delete pending_intents (and any notifications,
+  which carry no FK but keep the DB tidy) before trips in unseed().
+- **Verification:** suite rerun green.
+
+## F-060-03 — Testcontainers' new KafkaContainer cannot boot apache/kafka:
+  "advertised.listeners cannot use the nonroutable meta-address 0.0.0.0"
+
+- **Guide section/step:** §4 task 1 (Kafka via compose + Testcontainers).
+- **What happened:** round-trip IT failed in container startup: the broker
+  container exited code 1 while waiting for 'Transitioning from RECOVERY to
+  RUNNING'. Manual docker run isolated it: TC's org.testcontainers.kafka
+  .KafkaContainer injects KAFKA_LISTENERS with a 0.0.0.0 bind address but no
+  routable KAFKA_ADVERTISED_LISTENERS, and the apache/kafka entrypoint then
+  validates advertised (=listeners)=0.0.0.0 and aborts ("Use a routable IP
+  address"). The SAME image boots fine with its own defaults / explicit env
+  (compose service proves it).
+- **Classification:** Dependency/tooling version mismatch (TC 1.21.3 module
+  vs apache/kafka entrypoint expectations).
+- **Minimal correction:** ITs use TC's ConfluentKafkaContainer
+  (cp-kafka image), which computes advertised listeners from the mapped port;
+  compose keeps apache/kafka (works there because we pin
+  ADVERTISED_LISTENERS=127.0.0.1:9092 ourselves).
+- **Verification:** round-trip IT green (next run).
+
+## F-060-04 — EventPublisher/NotificationConsumer beans silently absent:
+  @ConditionalOnBean(KafkaTemplate.class) is false inside component scanning
+
+- **Guide section/step:** §4 tasks 2/3/4/5 (publisher wrapper, notification
+  consumer, lag metrics).
+- **What happened:** e2e walk logged "[events] no EventPublisher; dropping
+  PUBLISH intent" for EVERY transition and DuplicateDeliveryIT timed out with
+  zero notifications rows: none of the new beans were created. Root cause:
+  @ConditionalOnBean/@ConditionalOnBean(name=...) on @Component classes
+  scanned via @ComponentScan is evaluated during user-bean registration,
+  BEFORE auto-configuration (which defines KafkaTemplate) is processed —
+  the condition can only see beans defined so far, so it is always false
+  there. The documented contract restricts these conditions to
+  auto-configuration classes.
+- **Classification:** Implementation mistake (Spring bean-condition misuse).
+- **Minimal correction:** delete the conditions entirely — spring-kafka on
+  the classpath guarantees the auto-configured KafkaTemplate; absence of a
+  reachable broker must degrade to best-effort (WARN + drop), which the
+  code already does.
+- **Verification:** e2e IT asserts real publishes afterwards.
+
+## F-060-05 — E2E walk skipped DRIVER_ARRIVING/DRIVER_AT_PICKUP; start got 409
+  (same FSM-reality class as F-050-03)
+
+- **Guide section/step:** §4 task 3 check (e2e trip completion) — test authoring.
+- **What happened:** posted assign → start → complete; start returned 409
+  because TRIP_STARTED is not reachable directly from DRIVER_ASSIGNED —
+  the contracted chain requires DRIVER_ARRIVING then DRIVER_AT_PICKUP first.
+  The g050 FSM correctly rejected my sloppy harness again.
+- **Classification:** Implementation mistake (test authoring), repeat family.
+- **Minimal correction:** walk the full legal chain in the e2e IT.
+- **Verification:** e2e IT green next run.
+
+## F-060-06 — Same FK ripple as F-060-02, second site: TripFsmPropertyTest
+  cleanupTrips blocked by pending_intents
+
+- **Guide section/step:** full-suite verify after g060 wiring (no guide fault;
+  T-2 harness cleanup).
+- **What happened:** property test deletes trip_transitions then trips; the
+  publish intents recorded during the 10k-sequence walk now outlive their trips
+  and the pending_intents FK aborts cleanup.
+- **Classification:** Implementation mistake (test cleanup ripple), same class
+  as F-050-07a/F-060-02.
+- **Minimal correction:** delete pending_intents before trips in cleanupTrips.
+- **Verification:** full suite rerun green.
+
+## F-060-07 — SingleFlightTest.loaderExceptionPropagatesToAllWaiters saw TWO
+  loader invocations during a loaded full-suite run
+
+- **Guide section/step:** g020 unit suite re-run during full `mvn verify`
+  (no guide-060 surface touched by this test).
+- **What happened:** expected loader called once for N concurrent waiters on
+  the same key; measured [1, 1] (two calls). Machine was heavily loaded
+  (failsafe JVM + containers + property test JVM finishing concurrently);
+  the second caller slipped past before the first registered its future.
+  Timing-dependent coalescing race, not a semantic change from this guide.
+- **Classification:** Environment/timing flake candidate; recorded per rule,
+  NO tolerance widened. If it recurs deterministically, the registration
+  window needs a deterministic gate, not a wider assertion.
+- **Minimal correction:** none yet; rerun decides.
+- **Verification:** see next run log.
+
+## F-060-07b — SingleFlightTest error-path race RECURRED under suite load;
+  harness made deterministic instead
+
+- **Guide section/step:** same as F-060-07.
+- **What happened:** failed again in the next full-suite run while green
+  standalone — the recurrence threshold from F-060-07 was crossed. Root cause
+  is now clear: the loader THROWS INSTANTLY, so the first caller completes
+  and REMOVES the in-flight entry before slower threads reach putIfAbsent;
+  those then legitimately start a second load. SingleFlight's real contract
+  is overlap-coalescing, not "exactly one call regardless of timing" — the
+  test asserted the stronger (false) claim.
+- **Classification:** Implementation mistake (test harness asserting beyond
+  the contract), recurring family of F-020-03/F-050-09 ("pacing mistaken for
+  concurrency", inverted here as "absence-of-overlap mistaken for failure").
+- **Minimal correction:** loader sleeps ~250 ms after recording its
+  invocation, keeping the exception; all four latched threads then reliably
+  join one flight before it completes. Assertion unchanged (1 load / 4
+  exceptions) — no tolerance widened; the overlap window is engineered.
+- **Verification:** test green ×3 consecutive runs incl. under parallel suite.
+
+## F-060-08 — Rebalance drill stalled at zero rows: drill envelopes carried
+  malformed event_ids AND the consumer turned them into poison pills
+
+- **Guide section/step:** §4 task 4 / task 7 drills (consumer + rebalance).
+- **What happened:** two independent defects surfaced together as "lag never
+  drains, notifications stays empty":
+  (a) HARNESS — my drill envelope generator emitted event_id as
+  "<12hex>-<4>-<4>-<4>-<12>" (millis pasted into the first field): 40 chars,
+  not the contracted 8-4-4-4-12. Every record failed UUID parsing.
+  (b) DESIGN GAP the harness exposed — the consumer treats ANY handling
+  failure as retryable (no ack), so unparseable records are UNRETRYABLE
+  failures retried forever: a poison pill blocks its partition indefinitely.
+  Retrying cannot make malformed data valid; conflating "bad record" with
+  "transient failure" stalls the whole pipeline.
+- **Classification:** (a) Implementation mistake (test harness); (b)
+  implementation mistake (error taxonomy missing in consumer) caught BY the
+  drill — validation working as intended.
+- **Minimal correction:** (a) generate real UUIDv7-shaped ids in the drill
+  emitter (uuid4 hex with version nibble 7 + RFC variant). (b) split error
+  paths in the consumer: parse/validation failures are ACKNOWLEDGED + counted
+  (kafka_notifications_malformed counter, WARN logged — dead-letter routing is
+  out of guide scope); only transient/handling failures stay unacked for
+  redelivery.
+- **Verification:** drills rerun green end-to-end.
+
+## F-060-09 — Third harness defect in the same drill: aggregate_id as bare
+  32-hex is not a parseable UUID ("Invalid UUID string: <32hex>")
+
+- **Guide section/step:** §4 task 7 drills — emit_events generator.
+- **What happened:** after F-060-08a fixed event_id shape, drill records STILL
+  all landed in the malformed-skip path: the consumer parses
+  aggregate_id("trip_<32hex>" → "<32hex>") with UUID.fromString, which only
+  accepts the dashed 8-4-4-4-12 textual form. Zero rows inserted; every
+  record skipped; consequently the lag gate also missed its window (skip
+  drains faster than the 10s gauge refresh).
+- **Classification:** Implementation mistake (test harness), same root family
+  as F-060-08a: hand-rolled id shapes never validated against the parser.
+- **Minimal correction:** emit aggregate_id = "trip_" + str(uuid4())
+  (dashed); assert-parse both ids in the generator itself so this class of
+  defect can never reach the broker silently again.
+- **Verification:** drills rerun green end-to-end (next run).
+
+## F-060-10 — DuplicateDeliveryIT timed out inside the full suite, green
+  standalone (redelivery latency under load, F-050-07b family)
+
+- **Guide section/step:** §4 task 4 check, full `mvn verify` reruns.
+- **What happened:** in-suite run measured 0 notifications after the 30 s
+  Awaitility window; immediate standalone rerun passed with the duplicate
+  visibly deduped ("duplicate event … deduped"). Same JVM also runs the
+  property-gate JVM, several Testcontainers brokers and three other Kafka ITs;
+  consumer fetch/poll scheduling stretched past the fixed window.
+- **Classification:** Environment/timing flake (harness window), NOT a
+  semantic regression — the mechanism proved itself standalone.
+- **Minimal correction:** widen the AWAIT WINDOW to 60 s; assertion unchanged
+  (exactly 1 row).
+- **Verification:** full suite rerun green.
+
+## F-060-11 — DuplicateDeliveryIT deterministic in-suite failure: custom
+  ConsumerFactory dropped auto.offset.reset → latest swallowed pre-join sends
+
+- **Guide section/step:** §4 task 4 check; full-suite reruns.
+- **What happened:** suite-order evidence: DuplicateDeliveryIT is the FIRST
+  Kafka IT in the JVM, so it boots the shared TC broker with an EMPTY topic;
+  the listener container thread joins the group a few hundred ms AFTER the
+  test body's first send. My KafkaConsumerConfig.consumerFactory overrides
+  Boot's auto-configured factory but copies NONE of application.yml's
+  spring.kafka.consumer.* properties — notably auto-offset-reset. Client
+  default is LATEST: on join, positions seek to end-of-log, silently skipping
+  every record sent between publish and assignment. Standalone runs won the
+  race by luck (assignment before send), masking the bug twice.
+- **Classification:** Implementation mistake (config override dropped a
+  contracted default) + latent race made deterministic by suite ordering.
+- **Minimal correction:** set AUTO_OFFSET_RESET_CONFIG=earliest explicitly in
+  the custom factory (matching the yml contract).
+- **Verification:** full verify green; trio order rerun green ×2.

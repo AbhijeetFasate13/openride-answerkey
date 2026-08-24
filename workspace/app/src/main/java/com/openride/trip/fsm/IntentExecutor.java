@@ -1,6 +1,13 @@
 package com.openride.trip.fsm;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.openride.common.events.Envelopes;
+import com.openride.common.events.EventEnvelope;
+import com.openride.common.events.EventPublisher;
+import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -9,15 +16,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class IntentExecutor {
 
+  private static final Logger log = LoggerFactory.getLogger(IntentExecutor.class);
+  static final String TRIP_EVENTS_TOPIC = "trip.events";
+
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final long pauseMs;
+  private final EventPublisher publisher;
 
   public IntentExecutor(JdbcTemplate jdbc, TransactionTemplate tx,
-      @Value("${fsm.intent-pause-ms:0}") long pauseMs) {
+      @Value("${fsm.intent-pause-ms:0}") long pauseMs,
+      org.springframework.beans.factory.ObjectProvider<EventPublisher> publisher) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.pauseMs = pauseMs;
+    this.publisher = publisher.getIfAvailable();
   }
 
   public void record(UUID tripId, String kind, String payload, String dedupKey) {
@@ -69,7 +82,32 @@ public class IntentExecutor {
   private void performEffect(String kind, String payload) {
     switch (kind) {
       case "NOTIFICATION" -> System.out.println("[intent] notification effect: " + payload);
+      case "PUBLISH_TRIP_EVENT" -> publishTripEvent(payload);
       default -> System.out.println("[intent] unknown-kind effect " + kind + ": " + payload);
+    }
+  }
+
+  /**
+   * Guide 060: intents execute as publishes. Payload carries event_type +
+   * aggregate_id; envelope fields are minted here (event_id uuid-v7,
+   * occurred_at, trace placeholder). If Kafka is unavailable the event is
+   * lost after its once-only claim — that window is ADR-017's accepted gap.
+   */
+  private void publishTripEvent(String payload) {
+    if (publisher == null) {
+      log.warn("[events] no EventPublisher; dropping PUBLISH intent payload={}", payload);
+      return;
+    }
+    try {
+      JsonNode node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(payload);
+      String eventType = node.get("event_type").asText();
+      String aggregateId = node.get("aggregate_id").asText();
+      EventEnvelope env = Envelopes.create(eventType, aggregateId, Map.of());
+      publisher.publish(TRIP_EVENTS_TOPIC, aggregateId, env);
+    } catch (IllegalStateException e) {
+      // already WARN-logged inside publisher; claim is spent (gap ADR-017)
+    } catch (Exception e) {
+      log.warn("[events] malformed PUBLISH intent payload={}: {}", payload, e.toString());
     }
   }
 }

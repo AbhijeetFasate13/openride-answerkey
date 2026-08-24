@@ -38,7 +38,15 @@ class TripFsmPropertyTest {
     Flyway.configure().dataSource(ds).load().migrate();
     JDBC = new JdbcTemplate(ds);
     var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
-    TRANSIT = new TransitService(JDBC, tx, 0);
+    TRANSIT = new TransitService(JDBC, tx, 0,
+        new IntentExecutor(JDBC, tx, 0,
+            new org.springframework.beans.factory.ObjectProvider<
+                com.openride.common.events.EventPublisher>() {
+              @Override
+              public com.openride.common.events.EventPublisher getIfAvailable() {
+                return null; // no broker on this bare context
+              }
+            }));
     RIDER = UUID.randomUUID();
     JDBC.update(
         "INSERT INTO users (id, email, phone, name) VALUES (?, ?, ?, ?)",
@@ -111,6 +119,8 @@ class TripFsmPropertyTest {
 
   private void cleanupTrips() {
     JDBC.update("DELETE FROM trip_transitions WHERE trip_id IN (?, ?, ?)",
+        ids[0], ids[1], ids[2]);
+    JDBC.update("DELETE FROM pending_intents WHERE trip_id IN (?, ?, ?)",
         ids[0], ids[1], ids[2]);
     JDBC.update("DELETE FROM trips WHERE id IN (?, ?, ?)", ids[0], ids[1], ids[2]);
   }

@@ -1,7 +1,16 @@
 COMPOSE := docker compose -p compose -f deploy/compose/dev.yml
 
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs nuke run test verify-env
+.PHONY: help up down ps logs nuke run test verify-env replay
+
+replay: guard-app ## Re-drive topic events through consumers: make replay TOPIC=trip.events FROM=<ISO-instant>
+	@test -n "$(TOPIC)" && test -n "$(FROM)" || { \
+	  echo "usage: make replay TOPIC=trip.events FROM=2026-08-24T00:00:00Z"; exit 1; }
+	java -jar app/target/app-0.0.1-SNAPSHOT.jar \
+	  --spring.main.web-application-type=none \
+	  --spring.profiles.active=replay \
+	  --spring.kafka.bootstrap-servers=$${KAFKA_BOOTSTRAP:-127.0.0.1:9092} \
+	  --replay.topic=$(TOPIC) --replay.from=$(FROM)
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'

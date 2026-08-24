@@ -53,6 +53,10 @@ public class MatchingPipelineIT extends AbstractIntegrationTest {
   private void unseed(UUID id) {
     jdbc.update("DELETE FROM trip_transitions WHERE trip_id IN "
         + "(SELECT id FROM trips WHERE driver_id=? OR offered_driver_id=?)", id, id);
+    jdbc.update("DELETE FROM pending_intents WHERE trip_id IN "
+        + "(SELECT id FROM trips WHERE driver_id=? OR offered_driver_id=?)", id, id);
+    jdbc.update("DELETE FROM notifications WHERE trip_id IN "
+        + "(SELECT id FROM trips WHERE driver_id=? OR offered_driver_id=?)", id, id);
     jdbc.update("DELETE FROM trips WHERE driver_id=?", id);
     jdbc.update("DELETE FROM trips WHERE offered_driver_id=?", id);
     jdbc.update("DELETE FROM vehicles WHERE driver_id=?", id);
