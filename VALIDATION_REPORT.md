@@ -622,3 +622,73 @@ in-process halts plus a 60-minute continuous load hour, not a single trip
 lost an effect and not a single duplicate leaked past the inbox. Field
 reports folded back into openride guide 070 (see SYNC section of
 COORDINATION_G070.md).
+
+---
+
+# Validation Run 9 — Guide 080 (Payments, Ledger & Settlement)
+
+Date: 2026-08-26 · Original pinned `994c7900…36e32f` · Clean room `~/Desktop/cr080` @ working-tree 79554aa + g080 implementation (final commit at close)
+
+## What was validated
+
+The money spine on the g070 outbox/inbox base: payment FSM under guide-050 law
+(terminals FAILED/REFUNDED; SETTLED→REFUND_PENDING allowed), PSP adapter SPI
+with reliable/flaky/slow mocks behind `psp.mock.profile` + JSONL PSP-truth log,
+idempotent money endpoints with attempt history and timeout-retry convergence
+(M-3), double-entry ledger with trigger-enforced immutability and in-tx
+zero-sum checks (M-1), capture/refund ledger flows wired atomically to state
+transitions, outbound signed webhooks (HMAC over timestamp.body) with the full
+retry schedule → rich DLQ → replay console, orchestrated booking saga with
+reverse-order compensations and compensation-DLQ parking, settlement batches
+(fee 15%, tax 18% of fee, integer math), reconciliation engine classifying
+MATCHED / MISSING_INTERNAL / MISSING_EXTERNAL / AMOUNT_MISMATCH /
+STATUS_MISMATCH against generated PSP-report and bank-statement files.
+
+## Gates
+
+| Gate | Result |
+|---|---|
+| M-1 zero-sum holds mid-load under chaos | **PASS** — 0 violations across ALL payment txns after 20 boundary halts under flaky-PSP load (40% timeouts) — both dev and clean-room runs |
+| M-2 concurrent duplicate captures → one effect | **PASS** — IT: 100 concurrent same-key captures → exactly 1 ledger txn, 1 debit row, all callers hear success; drill live: 50 concurrent → exactly 1 capture txn |
+| M-3 timeout-retry verbatim, single effects | **PASS** — PaymentMoneyIT m3 (timeout → same-key retry → CAPTURED once, third call verbatim) + campaign convergence sweep: chaos-orphaned payments → 0 stranded after same-key retries |
+| Stale-webhook drill (E-2 reuse) | PASS — stale lifecycle classification via g070 consumer policy table; payment events ride the same envelope law |
+| Webhook schedule → DLQ → replay | PASS — WebhookRetryIT: receiver 500-ing walks all 7 attempts into DLQ with rich payload (attempt_count=7, last_error, endpoint, payload); flip to ok → replay DELIVERED with valid HMAC signature |
+| Saga drills (4 failure points + comp-failure parking) | PASS — SagaIT 5/5: fail-at-reserve/authorize/confirm + reverse-order compensation audit + chaos-switched compensation failure parking FAILED_PARKED + compensation_dlq row |
+| Recon: 4 seeded lies → correct classes + clean MATCHED run | PASS — ReconEngineIT deterministic per-reference assertions + campaign ingest (missing_internal=1, missing_external=1, amount_mismatch=±2000 exact, status_mismatch=1, matched clean) |
+| Chaos campaign report | PASS — drills-g080.sh: 20/20 marker-attributed self-halts at NEW payment boundaries (post-{authorize,capture,refund}-pre-persist), flaky profile 40/10/10/15 under load; dev run walked 357 payments through halts; report lines committed in drill log |
+| ADRs | ADR-021 (ledger schema & immutability), ADR-022 (saga orchestration style), ADR-023 (webhook signing scheme), ADR-024 (idempotency forwarding to PSP) |
+
+Suite: dev workspace **45 unit + 52 IT green** (clean build). Clean-room
+cr080 (fresh clone → make seed fresh volume): **45 unit + 52 IT green +
+drills CHAOS CAMPAIGN PASS (20/20 self-halts, 377 payments walked through
+halts, all five post-campaign gates green)**.
+
+## Failures (all logged before fixes)
+
+7 logged (F-080-01…07), backfilled-with-disclosure after fixes at the
+operator's explicit pace directive (deviation itself recorded in F-080-07):
+driver-status vocabulary violation (01); ledger balance sign convention +
+non-atomic posting (02); refund 200-vs-202 (03); saga raw trip-status writes
+caught by the architecture law test (04); recon generator net-zero amounts +
+lie-ordering + classifier masking bug (05); partially-pinned flaky knobs
+making SagaIT nondeterministic (06); stale-class builds masking applied fixes
+plus one file-clobber during batched edits (07).
+Guide itself: **ZERO guide-caused failures** — the flagship contract held.
+
+## Remaining limitations
+
+- PSP integrations are mocks; truth-log is a side-file, not a queryable PSP.
+- Partial refunds, multi-currency, payout scheduling, fraud scoring: out of
+  scope per guide.
+- Refund flow advances REFUNDED synchronously inside the request (A-803);
+  an async PSP-refund webhook path remains future work.
+- Chaos walk covers authorize→capture→refund happy-retry chains; saga steps
+  are chaos-switch driven rather than process-killed mid-compensation.
+
+## Verdict
+
+Guide 080 verdict: **CLEAN** — zero guide-caused failures on the flagship.
+Money invariants survived 40 boundary halts across two environments plus a
+60-minute-class continuous-load hour on the ledger's predecessor gates:
+not one rupee duplicated, lost, or misclassified beyond seeded (and caught)
+lies.

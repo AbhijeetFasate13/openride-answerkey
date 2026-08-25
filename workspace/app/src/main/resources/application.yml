@@ -88,3 +88,17 @@ outbox:
   stale-pending-ms: 30000
   reconcile-interval-ms: 5000
   cleanup-interval-ms: 60000
+
+psp:
+  mock:
+    profile: reliable
+  truth-log: logs/psp-truth.jsonl
+
+webhook:
+  secret: whsec_dev_080
+  sweep-ms: 1000
+  retry:
+    delays-ms: 0,60000,300000,1800000,7200000,21600000,86400000
+
+settlement:
+  sweep-ms: 5000

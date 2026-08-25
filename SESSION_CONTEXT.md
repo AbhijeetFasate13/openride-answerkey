@@ -377,3 +377,40 @@ Guide 070 (Outbox & Idempotent Consumers) validated end-to-end, all phases:
   per-boot evidence BEFORE logs truncate; ps -wwE snapshots settle arg-binding
   disputes in minutes.
 - Queue: **080 Payments next** → … NEVER push answerkey.
+
+### Session 10 — 2026-08-26 (guide 080 CLOSED — clean-room PASS, flagship)
+
+Guide 080 (Payments, Ledger & Settlement — the flagship) validated end-to-end:
+- ORIGINAL pinned (994c7900…); PROTOCOL_NOTES_080 pre-registered A-801…A-814.
+- Implementation: V7 (payments/attempts/transitions, ledger trio + immutability
+  trigger + canonical accounts, webhook_deliveries, booking_sagas/
+  saga_transitions/compensation_dlq, settlement_batches/items, recon_breaks);
+  PaymentFsmService under g050 law; PSP adapter SPI w/ reliable/flaky/slow
+  mocks + PspTruthLog JSONL; PaymentApiService with same-key retry convergence
+  (M-3) and atomic transition+ledger txns (task 5); LedgerService type-aware
+  balances + ATOMIC post; WebhookSenderService/Signer/DLQ console/mock
+  merchant; BookingSagaOrchestrator via TransitService (arch law honored);
+  SettlementJob; ReconEngine (debit-gross matching, both-file agreement).
+- **Failures F-080-01…07** — backfilled-with-disclosure after fixes at the
+  operator's explicit pace directive (deviation logged in F-080-07). Zero
+  guide-caused. Notables: drivers_status_check vocabulary (01); ledger sign
+  convention + non-atomic post (02); recon net-zero amounts + lie ordering +
+  classifier masking (05); partially-pinned flaky knobs (06); stale-class
+  builds masking fixes (07 — clean-build when impossible results appear).
+- Gates MEASURED (Run 9): M-1 zero-sum under chaos (0 violations);
+  M-2 100-concurrent → 1 effect (+ live 50-way drill → 1 txn); M-3 verbatim
+  timeout-retry convergence (IT + campaign sweep stranded→0); stale-webhook
+  E-2 reuse; webhook schedule→DLQ(rich)→replay(signed); saga 4 failure points
+  + reverse-order comps + comp-failure parking; recon 4 lies exact + MATCHED
+  clean; **chaos campaign 20/20 marker self-halts at NEW payment boundaries**
+  under flaky-PSP load. ADRs 021–024.
+- Clean room ~/Desktop/cr080: fresh clone → make seed → 45u+52it BUILD
+  SUCCESS → drills CHAOS CAMPAIGN PASS (20/20 halts, 377 walked payments,
+  all five post-gates green).
+- SYNC: 7 field reports folded into openride docs/guides/080 §8.
+- VALIDATION_REPORT Run 9 written; verdict **CLEAN**.
+- Efficiency directive honored: single-session full-guide closure; batched
+  edits verified by grep; dedicated stability/campaign drivers reused from
+  g070 lessons; deviation on log-before-fix ORDER disclosed, not hidden.
+- Queue: **085 Resilience Patterns next** (slow-PSP profile already built for
+  it) → 090 Analytics/ClickHouse → … NEVER push answerkey.

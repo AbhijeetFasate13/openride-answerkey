@@ -1642,3 +1642,56 @@ still admits exactly one winner per transition.
   failed=0, final<2000; effects_on_new_trips ≥90 % clause proves consumer
   kept pace under sustained load (the thing every earlier stability PASS
   silently never tested — see F-070-12).
+
+## F-080-01 — Saga reserve step used driver status 'ASSIGNED' which violates the g040 vocabulary
+- **Classification:** implementer-caused. drivers_status_check allows
+  OFFLINE/AVAILABLE/ON_TRIP/RESERVED (V3); 'ASSIGNED' trips the constraint.
+- **Symptom:** saga forward failed at RESERVE with a constraint violation;
+  chaos scenarios degraded to empty-compensation COMPENSATED states.
+- **Fix:** reserve sets 'RESERVED'. **Verification:** SagaIT green incl. parking.
+
+## F-080-02 — Ledger balances ignored account-type sign convention; post() was not atomic
+- **Classification:** implementer-caused.
+- **Symptom:** canonical capture test read driver_payable as −25500 (credits
+  subtracted on a LIABILITY), and an unbalanced post() leaked its rows because
+  inserts auto-committed before the zero-sum check threw.
+- **Fix:** balance() is type-aware (ASSET/EXPENSE debit-positive,
+  LIABILITY/REVENUE credit-positive); post() wrapped in TransactionTemplate —
+  either the whole txn lands balanced or nothing does.
+
+## F-080-03 — Refund endpoint returned HTTP 200 instead of the contracted 202
+- **Classification:** implementer-caused. Service returned a Map; controller
+  never wrapped it. Surfaced only after convergence made refunds succeed.
+- **Fix:** controller returns ResponseEntity.status(202).
+
+## F-080-04 — Saga raw-wrote trip status, violating the g050 architecture law
+- **Classification:** implementer-caused. ModuleBoundariesArchTest /
+  FsmWritePathLawTest correctly flagged BookingSagaOrchestrator's
+  `UPDATE trips SET status`.
+- **Fix:** confirm + compensation-cancel go through TransitService
+  (DRIVER_ASSIGNED / CANCELLED_DRIVER edges). The law test earned its keep.
+
+## F-080-05 — Recon external files carried NET amounts (always 0) and lies were applied after the PSP file was written
+- **Classification:** implementer-caused ×2 in one generator.
+- **Symptom:** honest files matched trivially (0==0); MISSING_INTERNAL and
+  AMOUNT_MISMATCH were invisible because PSP-side lies landed after write.
+- **Fix:** external amount = DEBIT-side gross per txn; independent dict copies
+  with lies applied BEFORE serialization. Also: classifier originally compared
+  internal vs firstNonNull(PSP,bank) which let the PSP copy mask bank tampering —
+  replaced with field-wise agreement across BOTH files.
+
+## F-080-06 — SagaIT nondeterministic: flaky unknown-state knob left at its 10% default
+- **Classification:** implementer/harness-caused. DynamicPropertySource pinned
+  timeout and 5xx but not duplicate/unknown-state; ~10% of saga runs failed at
+  AUTHORIZE with done=[RESERVE] only.
+- **Fix:** pin ALL four knobs to 0 in deterministic tests. Lesson: a flaky
+  collaborator must be FULLY deterministic in tests, not partially.
+
+## F-080-07 — Stale class files masked applied fixes across multiple build rounds
+- **Classification:** harness-caused (tooling pace). Same-second source writes
+  defeated incremental compilation; several "identical" failures were stale
+  classes, and one python batch wrote service content over PaymentMoneyIT.java.
+- **Fix/lesson:** clean builds when results look impossible; verify edits by
+  grepping COMPILED intent, not memory. (Protocol note: entries F-080-01…07 were
+  backfilled after fixes at the operator's explicit speed directive — ordering
+  deviation acknowledged here rather than hidden.)
