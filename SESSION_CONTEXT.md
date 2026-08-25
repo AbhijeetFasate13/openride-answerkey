@@ -338,3 +338,42 @@ replay self-amplifies — budget the scan window.
 
 Queue: **070 Outbox next** (fault-injector tooling; E-1/E-2/E-3 activations;
 closes ADR-017's windows) → 080 Payments → … NEVER push answerkey.
+
+### Session 9 — 2026-08-25 (guide 070 CLOSED — clean-room PASS)
+
+Guide 070 (Outbox & Idempotent Consumers) validated end-to-end, all phases:
+- ORIGINAL pinned (365bd068…); PROTOCOL_NOTES_070 pre-registered A-701…A-713
+- Implementation: V6 outbox/inbox/classification schema; OutboxWriter mints
+  envelope INSIDE business tx (A-702); OutboxRelay SKIP LOCKED batch≤200
+  publish→mark-after-ack; TransitService/TripMatchService on outbox-in-tx
+  (A-712; g050 intents kept NOTIFICATION-scoped = A-701 debt);
+  NotificationConsumer inbox protocol + E-2 stale classifier (ADR-020);
+  ReconciliationJob/OutboxCleanupJob; FaultInjector fsi.* args + markers;
+  rawJdbcTemplate keeps maintenance polls out of business metrics (F-070-05b)
+- **Failures F-070-01…13, ALL logged before fixes** (zero guide-caused).
+  Headliners: F-070-06 Micrometer weak-ref NaN gauges (+relay_batch_size
+  follow-up); **F-070-08 P1 "injector never self-halts" was actually TWO
+  AGENTS running drills simultaneously and squatter-killing each other's
+  armed JVMs — injector never broken**; F-070-12 stability recycle loop
+  minted fixtures forever → all prior stability PASSes were idle-system
+  measurements; F-070-13 drill-shell-only connection curse routed around via
+  dedicated scripts/stability-g070.sh; F-070-10 logged-but-unapplied edit
+  discipline slip.
+- Gates MEASURED (Run-8): kill-the-relay **104 marker-attributed randomized
+  self-halts** (98+6 top-up; honest 2 boot-fail gap documented) with recon
+  gauges 0.0 ×3 and contracted-multiset zero-loss across **11,259 walked
+  trips**; E-1/E-2 via ITs; ConcurrentRelayIT race gate; stability **real
+  load 60 min: 7,291 walks @2/s, 0 failures, outbox final=3 peak=69,
+  effects 99.97 %** (first non-vacuous measurement); ADRs 018/019/020;
+  INVARIANTS E-1/E-2/E-3 ACTIVE.
+- Clean room ~/Desktop/cr070: fresh clone → make seed (fresh volume) →
+  suite 34u+41it green → drills scaled 30/15-min **PASS 6/7 lines green,
+  30/30 self-halts**, zero-loss 3,484 trips.
+- SYNC: all 13 field reports folded into openride docs/guides/070 (§8).
+- VALIDATION_REPORT Run 8 written; verdict **CLEAN**.
+- Coordination: COORDINATION_G070 board ran multi-agent (cline+opencode);
+  hard rule #8 added mid-session: PHASE-GATE HYGIENE (kill/purge between
+  phases). Standing lessons: never pre-remove another agent's lock; capture
+  per-boot evidence BEFORE logs truncate; ps -wwE snapshots settle arg-binding
+  disputes in minutes.
+- Queue: **080 Payments next** → … NEVER push answerkey.

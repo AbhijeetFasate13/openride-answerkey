@@ -1,5 +1,7 @@
 package com.openride.common.events;
 
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
@@ -9,6 +11,7 @@ import java.util.UUID;
  * Contracted event envelope (guide 060 §3). Every event, every topic.
  * Serialization shape uses snake_case keys exactly as contracted.
  */
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record EventEnvelope(
     UUID eventId,
     String eventType,

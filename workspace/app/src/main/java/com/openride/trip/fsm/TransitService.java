@@ -1,7 +1,11 @@
 package com.openride.trip.fsm;
 
+import com.openride.common.events.Envelopes;
+import com.openride.common.events.EventEnvelope;
+import com.openride.common.events.OutboxWriter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,14 +18,14 @@ public class TransitService {
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final long txPauseMs;
-  private final IntentExecutor intents;
+  private final OutboxWriter outbox;
 
   public TransitService(JdbcTemplate jdbc, TransactionTemplate tx,
-      @Value("${fsm.tx-pause-ms:0}") long txPauseMs, IntentExecutor intents) {
+      @Value("${fsm.tx-pause-ms:0}") long txPauseMs, OutboxWriter outbox) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.txPauseMs = txPauseMs;
-    this.intents = intents;
+    this.outbox = outbox;
   }
 
   /** Contracted FSM-edge -> event mapping (guide 060 §3 topics table). */
@@ -90,9 +94,11 @@ public class TransitService {
           tripId, from.name(), target.name(), actor, key);
       String event = eventFor(target);
       if (event != null) {
-        intents.record(tripId, "PUBLISH_TRIP_EVENT",
-            "{\"event_type\":\"" + event + "\",\"aggregate_id\":\"trip_" + tripId + "\"}",
-            "publish:" + key + ":" + target);
+        // guide 070: envelope minted INSIDE the tx and written to the outbox —
+        // state change and its announcement commit atomically. The relay owns
+        // everything after this point.
+        EventEnvelope env = Envelopes.create(event, "trip_" + tripId, Map.of());
+        outbox.insert(env, "trip_" + tripId);
       }
       if (inTxAfterWrite != null) inTxAfterWrite.run();
       if (txPauseMs > 0) {
@@ -104,17 +110,6 @@ public class TransitService {
       }
       return true;
     });
-    if (Boolean.TRUE.equals(ok) && eventFor(target) != null
-        && org.springframework.transaction.support.TransactionSynchronizationManager
-            .isSynchronizationActive()) {
-      org.springframework.transaction.support.TransactionSynchronizationManager
-          .registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-              intents.executePendingForTrip(tripId);
-            }
-          });
-    }
     return Boolean.TRUE.equals(ok);
   }
 }

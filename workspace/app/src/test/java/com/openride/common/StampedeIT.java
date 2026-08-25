@@ -16,7 +16,10 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.context.TestPropertySource;
 
-@TestPropertySource(properties = "user-cache-loader-delay-ms=250")
+// F-070-05: loader delay must EXCEED worst-case arrival spread of the burst,
+// otherwise late arrivals legitimately start a second miss generation after
+// flight #1 completed. 2s covers the ~1s submission spread deterministically.
+@TestPropertySource(properties = "user-cache-loader-delay-ms=2000")
 class StampedeIT extends AbstractIntegrationTest {
 
   @Autowired StringRedisTemplate redis;

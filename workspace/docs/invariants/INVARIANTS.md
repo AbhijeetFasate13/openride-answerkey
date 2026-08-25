@@ -27,3 +27,21 @@ Proof: scripts/drills-g050.sh
   stored 200 verbatim, trip stays TRIP_COMPLETED.
 - (b) kill -9 mid-transition transaction → clean rollback, retry succeeds,
   exactly one TRIP_STARTED audit row.
+
+## Events
+
+### E-1 — Duplicates tolerated — **ACTIVE** (guide 070)
+Proof: InboxRedeliverIT forces 100 redeliveries of one envelope → exactly one
+notification effect + one inbox row (PK event_id+consumer, effect and dedup
+share one tx, offset commit last). Kill-the-relay campaign absorbs all
+duplicate deliveries. See ADR-019.
+
+### E-2 — Stale events classified, not applied — **ACTIVE** (guide 070)
+Proof: stale-cancelled-after-completed injection → classified IGNORED in
+event_classification, zero state change. Policy table in ADR-020.
+
+### E-3 — No silent divergence — **ACTIVE** (guide 070)
+Proof: kill-the-relay campaign (drills-g070.sh): ≥100 randomized halts at
+relay boundaries under sustained load → reconciliation reports zero
+MISSING_PUBLISH / UNPROCESSED / DUPLICATE_EFFECT beyond accepted duplicate
+delivery.

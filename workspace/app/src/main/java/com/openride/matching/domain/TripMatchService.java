@@ -35,7 +35,8 @@ public class TripMatchService {
   private final ReservationStrategy strategy;
   private final LocationStore locationStore;
   private final com.openride.trip.fsm.TransitService fsmTransit;
-  private final com.openride.trip.fsm.IntentExecutor fsmIntents;
+  private final org.springframework.transaction.support.TransactionTemplate txTemplate;
+  private final com.openride.common.events.OutboxWriter outbox;
   private final long offerTimeoutSeconds;
 
   /** tripId → remaining scored candidates, in order. */
@@ -44,7 +45,8 @@ public class TripMatchService {
   public TripMatchService(TripDao trips, CandidateGenerator generator, Scorer scorer,
       ReservationStrategy strategy, LocationStore locationStore,
       com.openride.trip.fsm.TransitService fsmTransit,
-      com.openride.trip.fsm.IntentExecutor fsmIntents,
+      org.springframework.transaction.support.TransactionTemplate txTemplate,
+      com.openride.common.events.OutboxWriter outbox,
       @Value("${matching.offer-timeout-seconds:15}") long offerTimeoutSeconds) {
     this.trips = trips;
     this.generator = generator;
@@ -52,7 +54,8 @@ public class TripMatchService {
     this.strategy = strategy;
     this.locationStore = locationStore;
     this.fsmTransit = fsmTransit;
-    this.fsmIntents = fsmIntents;
+    this.txTemplate = txTemplate;
+    this.outbox = outbox;
     this.offerTimeoutSeconds = offerTimeoutSeconds;
   }
 
@@ -71,19 +74,19 @@ public class TripMatchService {
       double dropoffLat, double dropoffLng, String vehicleType) {
     UUID tripId = UUID.randomUUID();
     try {
-      trips.insertRequested(tripId, riderId, pickupLat, pickupLng, dropoffLat, dropoffLng,
-          vehicleType);
+      // guide 070 / A-712: creation and its trip.requested outbox row commit
+      // atomically — the business transition + outbox insert are ONE tx.
+      txTemplate.executeWithoutResult(status -> {
+        trips.insertRequested(tripId, riderId, pickupLat, pickupLng, dropoffLat, dropoffLng,
+            vehicleType);
+        var env = com.openride.common.events.Envelopes.create(
+            "trip.requested", "trip_" + tripId, java.util.Map.of());
+        outbox.insert(env, "trip_" + tripId);
+      });
     } catch (org.springframework.dao.DataIntegrityViolationException e) {
       // FK to users failed == unknown rider; saves a SELECT round-trip per create
       throw new com.openride.common.problems.UnprocessableEntityException("unknown rider");
     }
-    // guide 060: trip.requested leaves via the same durable-intent path as
-    // every other contracted event (no surrounding tx — publish immediately;
-    // crash before publish is covered by startup recovery).
-    fsmIntents.record(tripId, "PUBLISH_TRIP_EVENT",
-        "{\"event_type\":\"trip.requested\",\"aggregate_id\":\"trip_" + tripId + "\"}",
-        "publish:create-" + tripId);
-    fsmIntents.executePendingForTrip(tripId);
     fsmTransit.transit(tripId, com.openride.trip.fsm.TripStatus.MATCHING, "SYSTEM",
         "create-" + tripId);
 

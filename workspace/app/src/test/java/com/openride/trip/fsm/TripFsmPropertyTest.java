@@ -39,14 +39,7 @@ class TripFsmPropertyTest {
     JDBC = new JdbcTemplate(ds);
     var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
     TRANSIT = new TransitService(JDBC, tx, 0,
-        new IntentExecutor(JDBC, tx, 0, false,
-            new org.springframework.beans.factory.ObjectProvider<
-                com.openride.common.events.EventPublisher>() {
-              @Override
-              public com.openride.common.events.EventPublisher getIfAvailable() {
-                return null; // no broker on this bare context
-              }
-            }));
+        new com.openride.common.events.OutboxWriter(JDBC));
     RIDER = UUID.randomUUID();
     JDBC.update(
         "INSERT INTO users (id, email, phone, name) VALUES (?, ?, ?, ?)",

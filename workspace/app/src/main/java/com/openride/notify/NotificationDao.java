@@ -20,4 +20,13 @@ public class NotificationDao {
             + "ON CONFLICT (event_id) DO NOTHING",
         eventId, tripId, eventType) == 1;
   }
+
+  /** Most recent terminal lifecycle state persisted for this trip, or null. */
+  public String lastTerminal(UUID tripId) {
+    var rows = jdbc.queryForList(
+        "SELECT event_type FROM notifications WHERE trip_id = ? AND event_type IN "
+            + "('trip.completed','trip.cancelled') ORDER BY created_at DESC LIMIT 1",
+        String.class, tripId);
+    return rows.isEmpty() ? null : rows.get(0);
+  }
 }

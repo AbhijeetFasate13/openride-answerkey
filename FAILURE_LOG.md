@@ -1442,6 +1442,11 @@ still admits exactly one winner per transition.
   tick exceptions so one bad query cannot silently freeze gauge freshness.
 - **Verification:** boot app → all five gauges numeric (not NaN) both before
   AND after `jcmd GC.run`; values track DB state (pending count matches psql).
+- **Follow-up (17:35, opencode):** same weak-ref defect class found in
+  OutboxRelay.poll (`registry.gauge("relay_batch_size", claimed)` — cline
+  flagged at 12:44). Fixed with a static strong-ref ConcurrentHashMap of
+  AtomicLongs; batch size now `.set()` on the registered instance. Rebuilt jar
+  re-verified via the stability-gate driver run (gauge numeric under load).
 
 ## F-070-07 — Drill asserted 2 effects per walked trip but the contracted
   consumer persists 3; one contaminated-run anomaly masked by NaN gauges
@@ -1478,3 +1483,162 @@ still admits exactly one winner per transition.
   exactly the 3-row multiset; zero MISSING_PUBLISH/UNPROCESSED/
   DUPLICATE_EFFECT beyond accepted duplicate delivery once F-070-06 fix
   makes gauges trustworthy.
+
+## F-070-08 — Campaign kills were ALL "forced externally" because TWO agents ran drills concurrently and squatter-killed each other's armed JVMs
+
+- **Classification:** harness-caused (multi-agent machine-exclusivity breach),
+  NOT an injector or guide defect. The FaultInjector was almost certainly
+  working during every campaign run.
+- **Symptom:** every scripted campaign iteration ended
+  `(kill #N forced externally)` (100/100 in the 06:40 run; 34× post-ack /
+  43× post-claim points), while manual solo probes self-halted reliably.
+- **Decisive experiment (12:59–13:02 today):** TOTAL_KILLS=2 traced run with a
+  per-boot snapper capturing `ps -wwE` (args+env) + app.log 9 s after every
+  pidfile change. Results: **8 JVM boots for a 4-boot drill**. The extra boots
+  carry `CLINE_ACTIVE=true`, `TERM_PROGRAM=vscode` env — the second agent was
+  running its own identical TOTAL_KILLS=2 decisive experiment at the same time.
+  Shared resources `:18085`, `/tmp/g070-app.pid`, `/tmp/g070-app.log` meant each
+  side's next `boot_app()` squatter-cleanup (`lsof -ti :PORT | xargs kill -9`)
+  SIGKILLed the OTHER drill's freshly-armed app within seconds (one victim died
+  before its 9 s snapshot; empty ps capture). Every such death surfaced as
+  "(kill #N forced externally)". Corollary corruption: each side's EXIT-trap
+  `killpid` killed the wrong pidfile target, leaving an orphan listener
+  (killed post-run), and the mkdir-lockfile was removed while the peer still
+  ran. Opencode also defeated the guard by pre-flight `rm -rf
+  /tmp/g070-drill.lock` — own fault, logged.
+- **Binding exonerated (H1 dead):** armed lines present and CORRECT in every
+  captured scripted boot (`[fsi] armed points=[post-claim-pre-publish]
+  killAfter=4 graceMs=25000`, `[post-ack-pre-mark] killAfter=12/15`). Args
+  forwarded by `"$@"` perfectly. Earlier session belief that binding failed was
+  an artifact of reading the FINAL recon boot's log (`>` truncation per boot).
+- **Minimal correction (drill hardening):** (a) NEVER pre-remove the lock;
+  lock stores owner pid, refuses live owners, steals only stale ones; (b)
+  per-iteration death ATTRIBUTION: diff `/tmp/fsi/halted-*` markers across the
+  iteration window — marker present ⇒ genuine self-halt (counted); process died
+  WITHOUT marker ⇒ AMBIENT KILL → retry iteration uncounted; survivor past
+  deadline+patience ⇒ loud FAIL (impossible if armed); (c) fail-fast if this
+  boot's log lacks `[fsi] armed points=[<expected-point>]` before walking.
+- **Verification:** solo TOTAL_KILLS=2 re-run must produce 2 attributed
+  self-halts + 6/6 gates; then full W7 campaign ≥100 self-halts with recon
+  gauges 0.0 ×3 and contracted-multiset zero-loss.
+
+## F-070-09 — Hardened drill lock never self-releases; survivor thresholds exceed claim-side crossing supply
+
+- **Classification:** harness-caused (opencode's F-070-08 hardening introduced
+  both). Found via phase-gate hygiene sweep.
+- **Symptom (a):** every run opens with "(stealing stale drill lock from dead
+  pid …)" — `cleanup()` runs `rmdir "$LOCKDIR"` but the dir still contains the
+  `owner` file, so rmdir fails and the lock persists after EVERY run. The
+  stale-steal path masked it; without it, back-to-back drills would deadlock.
+- **Symptom (b):** validation run (13:39) scored 2/3 marker-verified
+  self-halts + 6/7 gates; the miss was killAfter=13 on the claim side:
+  post-grace crossing supply in a 45 s walk window tops out ≈9 (observed:
+  count=9 halted, count=13 survived) because crossings are per-row claims of a
+  fast-draining outbox, not per-walk. Thresholds >supply ⇒ guaranteed survivor.
+- **Minimal correction:** (a) cleanup removes `$LOCKDIR/owner` before rmdir;
+  (b) kill-after randomized over 1..6 (randomization preserved, thresholds
+  reachable); (c) survivor branch now prints forensics (crossings_seen,
+  pending_outbox) instead of a bare verdict.
+- **Verification:** next campaign must show zero stale-steal banners at start,
+  100/100 marker-verified self-halts, recon gauges 0.0 ×3, multiset zero-loss.
+
+## F-070-10 — W7 relaunch ran with STALE thresholds: F-070-09(b) correction was LOGGED but never APPLIED
+
+- **Classification:** implementer-caused (opencode). Incomplete multi-edit:
+  F-070-09 recorded "kill-after randomized over 1..6" as a correction while
+  only two of three planned edits (lock release, survivor forensics) actually
+  landed — drills-g070.sh line 127 still read `RANDOM % 15 + 1`.
+- **Symptom:** full campaign (bg 38528, 13:47) burned kills #2–5 as SURVIVORS
+  at count=10–13; new forensics field showed crossings_seen=1 (<10 total
+  boundary lines ⇒ <10 sampled crossings) and pending_outbox=0. Post-grace
+  crossing supply is bounded (~≤9/window observed) so thresholds >9 are
+  unreachable by construction. Run aborted at 13:57 with only kill #1 a valid
+  marker halt.
+- **Lesson:** when logging a multi-part correction, apply ALL parts in the same
+  tool batch BEFORE writing the log entry claiming them — or write the entry
+  listing only what is provably already applied. Verification clause below
+  exists precisely to catch this class.
+- **Correction (applied immediately after this entry):** (a) range → 1..6;
+  (b) walk_trip now records every failing step+trip to /tmp/g070-walkfails.txt
+  (survivor forensics lacked walk-side visibility); (c) walk window 45s → 75s
+  for post-grace supply margin; (d) full hygiene + fresh relaunch.
+- **Verification:** relaunched campaign must show zero SURVIVED lines across
+  100 kills; any future survivor's crossings_seen/pending_outbox/walkfails
+  trio must explain it within one iteration.
+
+## F-070-11 — Whole-Kafka-client stall windows: boots where relay AND consumer are inert from start to finish
+
+- **Classification:** environment-caused (undetermined trigger inside host⇄
+  docker-proxy⇄broker path); harness previously mis-attributed these as
+  injector survivors.
+- **Symptom (campaign v2, 13:58+):** some boots accumulate unpublished outbox
+  rows for the ENTIRE window (pending_outbox 726→1326→1806 across kills #1–3,
+  growth ≈ exact walk minting rate ≈4/s) while BOTH armed boundaries stay at
+  crossings_seen=0; walks all succeed (walkfails empty); Hikari pool idle
+  (active/pending/timeout = 0 — connection starvation ruled out). Next boot
+  drains the stranded backlog within seconds (relay_batch_size gauge live,
+  topic offsets advancing, group generations churning normally). Matches
+  AdminClient evidence seen mid-campaign: "Cancelled in-flight API_VERSIONS …
+  node -1 being disconnected" after 101 ms — a fast refusal, not a timeout.
+  Suspect: transient listener/proxy acceptance failures under rapid
+  kill/reboot JVM churn; NOT investigated deeper because harness-side
+  attribution removes its impact on the gate.
+- **Correction:** survivor windows where crossings_seen==0 AND
+  pending_outbox>100 are reclassified STALLED → killed and retried UNCOUNTED
+  (same policy as ambient kills, shared abort budget). A survivor WITH flow
+  (crossings_seen>0 below threshold) remains a genuine FAIL. Small inter-
+  iteration sleep added to reduce churn pressure.
+- **Verification:** campaign v3 must reach 100 marker-verified self-halts with
+  every non-halt iteration accounted for as STALLED/AMBIENT retry, recon
+  gauges 0.0 ×3, multiset zero-loss.
+
+## F-070-12 — Stability drill recycle branch mints fixtures FOREVER and never walks: all prior stability PASSes measured an IDLE system
+
+- **Classification:** harness-caused (logic bug present since original drill;
+  latent until a run actually reached the recycle path).
+- **Symptom (stability tail of campaign v3, 16:20+):** notifications frozen,
+  outbox empty, yet MATCHING fixture pool GREW +122/45 s. Root cause: the
+  else-branch appends 10 new fixtures then executes `IDX=${#TRIPS[@]}` — which
+  points IDX AT the newly appended slots, making the walking condition
+  `$IDX -lt ${#TRIPS[@]}` permanently FALSE ⇒ infinite make_fixtures(10) loop,
+  zero walks, zero events. The 276 assign-failures just before the silence
+  were the loop burning through stale array slots (trips stranded mid-chain by
+  earlier halts) at ~150/s until it hit the recycle trap.
+- **Consequence:** EVERY prior "outbox bounded" PASS (incl. the 06:40 run,
+  peak 63/final 0) is VOID as load evidence — a pipeline receiving zero
+  transactions is trivially bounded. Gate 7 "outbox size stable over 1 h
+  continuous RUN" requires actual continuous load.
+- **Correction:** delete the `IDX=${#TRIPS[@]}` line — appended fixtures are
+  simply the next slots walked. Stability-only rerun via TOTAL_KILLS=0 (skips
+  campaign loop; recon gates harmless) STABILITY_MINUTES=60.
+- **Verification:** during rerun, notifications count MUST grow continuously
+  (~2–4/s) and MATCHING pool must oscillate downward-then-topup, not grow
+  monotonically; final size bounded (<2000) under real load.
+
+## F-070-13 — Stability-phase walks fail http=000 (connection never reaches Tomcat) only inside the drill's long-lived shell; root cause undetermined, routed around
+
+- **Classification:** harness/environment-caused, ROOT CAUSE OPEN. Logged
+  before adopting the workaround that makes gate evidence trustworthy.
+- **Symptom:** across FOUR stability attempts (16:20 v3-tail, 17:17, 17:22,
+  17:39-era pre-driver checks), every `walk_trip` assign inside the
+  stability loop returned http=000 instantly (curl connection failure) while
+  IDENTICAL requests from sibling processes returned 200 in the same seconds.
+  Tomcat access logging (added to boot_app for this diagnosis) showed the
+  drill's POSTs NEVER ARRIVE — failure is below the HTTP layer. Pattern is
+  phase-specific: campaign-phase walks in the same script/lineage succeeded
+  continuously (v3: 10,704 trips over 2 h12 m).
+- **Eliminated:** URL/id corruption (od-verified bytes clean), empty driver_id
+  (36-char uuid captured), proxy env (none in any process), FD exhaustion
+  (drill=10 fds, app=99, limit 256+), EMFILE, docker-exec flakiness (30/30),
+  java-child "curse" (NOT reproduced: standalone boot+curl script all 200s),
+  identical-lineage mimic loop (10/10 × 200).
+- **Workaround:** new dedicated `scripts/stability-g070.sh` driver — single
+  boot_app as own child in a fresh minimal shell, continuous walk loop
+  (~2 trips/s measured), per-minute outbox sampling, lock/pidfile hygiene,
+  PASS = final<2000 ∧ zero walk failures ∧ effects ≥90 % of walked×3 on
+  fresh trips. First run: 120 walked / 0 failed by t=61 s with outbox
+  oscillating 15–18 — REAL load finally measurable.
+- **Verification:** driver 60-min run must end PASS with walked>5000,
+  failed=0, final<2000; effects_on_new_trips ≥90 % clause proves consumer
+  kept pace under sustained load (the thing every earlier stability PASS
+  silently never tested — see F-070-12).

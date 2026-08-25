@@ -80,3 +80,11 @@ events:
   notification-group: notification
   send-timeout-ms: 5000
   lag-refresh-ms: 10000
+
+outbox:
+  poll-interval-ms: 200
+  batch-size: 200
+  retention-hours: 24
+  stale-pending-ms: 30000
+  reconcile-interval-ms: 5000
+  cleanup-interval-ms: 60000

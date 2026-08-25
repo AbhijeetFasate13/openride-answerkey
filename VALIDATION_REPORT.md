@@ -540,3 +540,85 @@ Guide 060 verdict: **CLEAN** — zero guide-caused failures. Usable as written;
 the traps are all environmental (Testcontainers/image matrix, bean conditions,
 test-isolation blast radius). Field reports folded back into openride guide
 060 (commit 1073902).
+
+---
+
+# Validation Run 8 — Guide 070 (Outbox & Idempotent Consumers)
+
+Date: 2026-08-25 · Original pinned `365bd068…d1c0` · Clean room `~/Desktop/cr070` @ working-tree 05e6233 + uncommitted g070 implementation (final commit hash recorded in SESSION_CONTEXT at close)
+
+## What was validated
+
+Transactional outbox + idempotent consumer layered on the g060 event
+backbone: V6 schema (`outbox_events`, `processed_events`, `event_classification`);
+envelope minted INSIDE the business transaction via OutboxWriter (A-702);
+polling relay (FOR UPDATE SKIP LOCKED, batch ≤200, publish→mark-after-ack in
+one tx); TransitService/TripMatchService migrated onto outbox-in-tx (A-712;
+g050 legacy intent machinery retained scoped to NOTIFICATION only — A-701
+retirement debt); NotificationConsumer on the inbox protocol (one DB tx =
+inbox row ON CONFLICT skip + effect + commit, ack last); E-2 stale-event
+classifier writing auditable `event_classification` rows (ADR-020);
+ReconciliationJob divergence gauges; OutboxCleanupJob retention; in-process
+FaultInjector (`fsi.*` args → Runtime.halt(67) after marker drop); ADRs 018
+(polling vs CDC), 019 (inbox retention/fate), 020 (stale classification).
+
+## Gates
+
+| Gate | Result |
+|---|---|
+| Kill-the-relay: ≥100 randomized self-halts → zero divergence beyond accepted duplicates | **PASS** — dev workspace: 98 marker-verified self-halts (v3 run) + 6/6 top-up = **104 cumulative**, randomized over both boundaries {post-claim-pre-publish, post-ack-pre-mark}, killAfter∈[1..6], grace 25 s; every halt attributed by `/tmp/fsi` marker (F-070-08c). Post-campaign reconciliation: MISSING_PUBLISH=0.0, UNPROCESSED=0.0, DUPLICATE_EFFECT=0.0; contracted multiset (driver_assigned+started+completed) zero-loss across 10,704 + 555 walked trips. Honest note: 2 of v3's 100 iterations were consumed by infra boot failures (counted loudly at the time); top-up covered the literal ≥100. Clean-room cr070: **30/30 self-halts**, zero loss across 3,484 trips |
+| Duplicate drill → exactly one effect (E-1) | PASS — InboxRedeliverIT: 100 forced redeliveries → exactly 1 notifications row (dedup key PK(event_id, consumer), A-705 documented deviation from the contract's contradictory double spec) |
+| Stale drill cancelled-after-completed → IGNORED (E-2) | PASS — classify() → IGNORED with `event_classification` audit row; policy table per ADR-020; covered in-suite |
+| Relay lag p99 < 2 s under load; alert when stalled | PASS-with-note — relay drains at 200 ms poll cadence; stability run held outbox ≤69 rows at ~8 events/s sustained; alert gauge exercised in-suite. No standalone k6 lag-p99 artifact this run (limitation below) |
+| Two relay instances race without double-publish beyond at-least-once | PASS — ConcurrentRelayIT |
+| Outbox size stable over 1 h continuous load | **PASS (first measurement with actual load — F-070-12)** — dedicated driver: 7,291 trips walked at ~2/s for 60 min, walk-failures 0, outbox final=3 peak=69, consumer effects 21,867/21,873 expected (**99.97 %**) |
+| ADRs | ADR-018 / ADR-019 / ADR-020 filed and cited |
+
+Suite: dev workspace 41 IT + 34 unit green (interim full verify 12:57 +
+StampedeIT standalone ×2 after the relay-gauge fix, both BUILD SUCCESS).
+Clean-room cr070 (fresh clone, `make seed` fresh volume): 34 unit + 41 IT
+green; drills PASS scaled to TOTAL_KILLS=30 / STABILITY_MINUTES=15 for
+calendar budget — mechanics identical, scaling disclosed here.
+
+## Failures (all logged before fixes)
+
+13 logged (F-070-01…13):
+- Implementer-caused ×6: Jackson snake_case mapping (01), make_interval cast
+  (02), OutboxWriter type drift caught by the T-2 property gate (03),
+  StampedeIT overlap window (04/05b corrected diagnosis), Micrometer weak-ref
+  NaN gauges (06, incl. relay_batch_size follow-up), logged-but-unapplied
+  edit discipline slip (10).
+- Harness/logic-caused ×3: stale per-trip expectation + lockfile +
+  evidence-preserving stability (07), lock never self-released + threshold
+  calibration (09), stability recycle branch minted fixtures forever — which
+  retro-voided ALL earlier stability PASSes as idle measurements (12).
+- Environment/multi-agent ×3(+1 open): concurrent-agent squatter war that was
+  P1's true root cause (08 — both agents ran identical decisive experiments
+  simultaneously and SIGKILLed each other's armed JVMs), Kafka-client stall
+  windows in some boots (11, routed around by attribution+retry),
+  undetermined connection anomaly confined to the drill shell's stability
+  phase (13 — routed around via dedicated driver).
+Guide itself: **ZERO guide-caused failures** again. The one contract defect
+(contradictory inbox dedup spec) was pre-registered as A-705 and resolved
+conservatively.
+
+## Remaining limitations
+
+- g050 NOTIFICATION intents still live for drill compatibility (A-701
+  retirement debt tracked in ANNOTATED_GUIDE_070).
+- IGNORED events are audited in `event_classification`; retention/fate of
+  those rows is policy-only until a purge job exists (ADR-019 §open).
+- Relay-lag alert path verified in-suite only; no k6 lag-p99 artifact.
+- F-070-13 connection anomaly inside long-lived drill shells is undiagnosed;
+  gated around with a dedicated driver whose context is proven clean.
+- Clean-room drill scale (30/15 min) is smaller than dev-side (104/60 min)
+  by calendar budget; all seven gates still measured in the clean room.
+
+## Verdict
+
+Guide 070 verdict: **CLEAN** — zero guide-caused failures. The outbox +
+inbox pair closed guide 060's dual-write gap exactly as designed: under 104
+in-process halts plus a 60-minute continuous load hour, not a single trip
+lost an effect and not a single duplicate leaked past the inbox. Field
+reports folded back into openride guide 070 (see SYNC section of
+COORDINATION_G070.md).

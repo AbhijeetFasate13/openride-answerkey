@@ -14,6 +14,13 @@ public class InstrumentationConfig {
 
   public static final AtomicLong DB_QUERIES = new AtomicLong();
 
+  /** Uncounted template for infrastructure polling (F-070-05b): scheduled
+   * maintenance queries are not business loads and must not enter DB_QUERIES. */
+  @Bean("rawJdbcTemplate")
+  public JdbcTemplate rawJdbcTemplate(DataSource dataSource) {
+    return new JdbcTemplate(dataSource);
+  }
+
   @Bean
   @Primary
   public JdbcTemplate countingJdbcTemplate(DataSource dataSource) {

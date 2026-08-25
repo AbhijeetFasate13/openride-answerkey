@@ -71,12 +71,34 @@
 - <details><summary>Hint 1</summary>If ~every walked trip "fails" the effect check by exactly one row, suspect your expectation, not the consumer.</details>
 - <details><summary>Hint 2</summary>Group notifications by event_type for g070 fixtures and compare against what the consumer persists by design.</details>
 - Last resort: answer key workspace/scripts/drills-g070.sh
-- Status: campaign re-run PENDING (blocked on fault-injector self-halt fix —
-  see FAILURE_LOG F-070-08 when logged).
+- ✅ **MEASURED (Run-8, 2026-08-25)**: dev — **104 marker-verified randomized
+  self-halts** (98 v3 + 6 top-up; both boundaries, killAfter∈[1..6], grace
+  25 s, every death attributed by /tmp/fsi marker per F-070-08c); recon
+  gauges MISSING_PUBLISH/UNPROCESSED/DUPLICATE_EFFECT all **0.0**;
+  contracted-multiset zero-loss across **11,259 walked trips** (10,704+555).
+  Honest gap: 2 of 100 v3 iterations were infra boot-failures (logged at
+  the time); top-up covered the literal ≥100. Clean-room cr070: **30/30**
+  self-halts, zero loss across 3,484 trips, drills 6/7 PASS lines green
+  (scaled 30/15-min, disclosed in Run-8).
 
 ### Outbox size stable over 1h continuous run
-- Measured PASS once (2026-08-25 ~06:40 run): growth-bounded, peak 63 rows,
-  final 0 under continuous walk load with retention-hours=0. Re-measured via
-  baseline-delta in the next clean run (F-070-07b correction).
+- ⚠️ **F-070-12**: the original recycle branch minted fixtures forever and
+  never walked — every earlier "bounded" PASS (incl. the ~06:40 peak-63 run)
+  measured an IDLE system and is VOID as load evidence.
+- ⚠️ **F-070-13**: inside long-lived drill shells the stability phase's own
+  curls fail http=000 without reaching Tomcat; root cause open; routed around
+  with dedicated scripts/stability-g070.sh.
+- ✅ **MEASURED (Run-8)**: driver walked **7,291 trips @ ~2/s for 60 min,
+  walk-failures 0**, outbox **final=3 peak=69**, consumer effects
+  21,867/21,873 expected = **99.97 %** — first bounded-under-real-load
+  measurement of this gate.
+
+### Remaining gates (measured, cited in Run-8)
+- E-1 duplicates → InboxRedeliverIT (100 redeliveries → 1 effect).
+- E-2 stale → classifier IT + event_classification audit rows (ADR-020).
+- Two-relay race → ConcurrentRelayIT.
+- Relay lag/alert → in-suite gauge exercise; k6 p99 artifact deferred
+  (Run-8 limitation).
+- ADRs 018/019/020 filed.
 
 *(remaining gates annotated as they are exercised)*
