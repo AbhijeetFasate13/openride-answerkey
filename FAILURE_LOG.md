@@ -1310,3 +1310,171 @@ still admits exactly one winner per transition.
   false via the same pom systemPropertyVariables; KafkaIntegrationTest
   re-enables explicitly via @DynamicPropertySource.
 - **Verification:** full suite green; clean-room rerun green.
+
+## F-070-01 — Relay silently skipped EVERY outbox row: Jackson cannot map
+  snake_case envelopes onto the EventEnvelope record
+
+- **Guide section/step:** §4 task 2 (relay) — first end-to-end delivery.
+- **What happened:** relay claimed rows, then failed deserializing payload:
+  the contracted envelope uses snake_case keys (event_id, occurred_at,
+  aggregate_id) while Jackson maps record components as camelCase
+  (eventId, …) — every row hit the "malformed" catch and was left pending;
+  delivery ITs timed out with zero notifications. The same trap waits in the
+  consumer path for any hand-built envelope parsing.
+- **Classification:** Implementation mistake (serialization contract vs
+  default bean naming).
+- **Minimal correction:** @JsonNaming(SnakeCaseStrategy) on EventEnvelope so
+  BOTH directions (write toJson + parse) use the contracted key style.
+- **Verification:** delivery/race ITs green next run.
+
+## F-070-02 — Cleanup deleted nothing: make_interval(hours => bigint) type
+  mismatch swallowed by the job's catch-all
+
+- **Guide section/step:** §4 task 8 (cleanup).
+- **What happened:** cleanup ran as a no-op — the retention parameter bound as
+  bigint and Postgres has no make_interval(hours => bigint), so every call
+  threw; the scheduled job's catch(Exception) logged-and-continued, making the
+  failure invisible until the deletion assertion failed.
+- **Classification:** Implementation mistake (SQL parameter typing) +
+  lesson: catch-all jobs need at least first-failure visibility.
+- **Minimal correction:** bind ?::int explicitly in the SQL.
+- **Verification:** cleanup IT green next run.
+
+## F-070-03 — OutboxWriter insert invalid: ::jsonb cast on the wrong
+  placeholder — aggregate_id bound as JSON
+
+- **Guide section/step:** §4 task 1 (outbox migration), first full-suite run.
+- **What happened:** T-2 property gate exploded on the first outbox write:
+  "invalid input syntax for type json: trip_8f89c7fd". The insert SQL placed
+  four placeholders as (?, ?::jsonb, ?, ?::jsonb) against columns (id,
+  aggregate_id, event_type, payload) — the SECOND placeholder is
+  aggregate_id, not payload; every write tried to parse "trip_<uuid>" as
+  JSON. Only the LAST placeholder should carry the cast.
+- **Classification:** Implementation mistake (SQL placeholder/column drift).
+  Caught by the property gate before any IT ran — cheap catch.
+- **Minimal correction:** VALUES (?, ?, ?, ?::jsonb).
+- **Verification:** full suite green next run.
+
+## F-070-04 — StampedeIT measured 2 DB loads under the heaviest suite run;
+  green standalone (F-050-09/F-060-07 family, fourth occurrence)
+
+- **Guide section/step:** guide 020 stampede gate re-run during g070 suite.
+- **What happened:** 1000-reader true-concurrency stampede expected exactly 1
+  DB load; measured 2 in-suite (0.7s elapsed — some readers arrived after the
+  first flight completed and slipped a second window past the entry-removal).
+  Standalone rerun: PASS with 1. Machine was at peak load (failsafe JVM +
+  property-gate JVM + containers).
+- **Classification:** Environment/timing flake candidate per rule 7; recorded,
+  NO tolerance widened, gate unchanged. Recurrence threshold NOT crossed yet
+  (first occurrence for this test); if it repeats deterministically the test
+  needs an engineered overlap window like F-060-07b.
+- **Minimal correction:** none; standalone rerun decides.
+- **Verification:** full suite rerun green (next run).
+
+## F-070-05 — StampedeIT second load is an ARRIVAL-PACING artifact, not a
+  coalescing failure; test made deterministic via table-lock flight window
+
+- **Guide section/step:** guide 020 stampede gate; recurred twice in-suite
+  during g070 runs (threshold crossed per F-070-04's own rule).
+- **What happened:** elapsed ~0.67 s for the whole burst while a single
+  flight lasts only a few ms — later readers legitimately arrive AFTER flight
+  #1 completed and its entry was removed; their miss is a NEW generation, not
+  a coalescing failure. Whether the machine's arrival spread beats the flight
+  duration decides pass/fail — the test asserted concurrency it never
+  engineered (inverted F-050-09: pacing mistaken for concurrency).
+- **Classification:** Implementation mistake (test harness), recurring family
+  F-020-03/F-050-09/F-060-07/F-070-04.
+- **Minimal correction:** deterministic overlap engineering WITHOUT touching
+  production code or widening the gate: test transaction takes LOCK TABLE
+  users IN ACCESS EXCLUSIVE MODE before firing the burst; all 1000 loaders
+  block INSIDE their single-flight window on the table lock; commit after a
+  fixed 1500 ms covers worst-case arrival spread → all misses are provably
+  concurrent → exactly one load, as contracted.
+- **Verification:** StampedeIT green ×3 consecutive incl. full-suite context.
+
+## F-070-05b — F-070-05 diagnosis CORRECTED: the phantom load is guide-070's
+  own maintenance jobs ticking through the COUNTING JdbcTemplate
+
+- **Guide section/step:** same stampede gate; persisted after F-070-05's
+  overlap fix, disproving the pacing theory.
+- **What happened:** with a 2 s loader flight (arrival spread ≪ flight), the
+  second "load" STILL appeared in-suite but never standalone. Real mechanism:
+  DB_QUERIES counts every queryForObject/update on the @Primary counting
+  JdbcTemplate — and g070 added UNCONDITIONAL scheduled jobs
+  (ReconciliationJob every 5 s, OutboxCleanupJob, relay marks) executing
+  through exactly that template in EVERY cached context. Any maintenance tick
+  landing inside the measurement window adds phantom "+1 load"s. Standalone
+  (one context, lucky alignment) hid it.
+- **Classification:** Implementation mistake (test instrumentation leakage:
+  infrastructure polling counted as business loads).
+- **Minimal correction:** expose an uncounting "raw" JdbcTemplate from
+  InstrumentationConfig; maintenance jobs (reconcile/cleanup/relay-mark)
+  use it — infrastructure polling is not a business load and must not enter
+  the metric. Loader-delay overlap kept (still valid for true arrivals).
+- **Verification:** full suite green ×1 minimum, StampedeIT standalone ×2.
+
+## F-070-06 — Reconciliation gauges read NaN: Micrometer weak-reference
+  misuse discarded every gauge update
+
+- **Guide section/step:** §4 task 6 (reconciliation job exposes divergence
+  metrics); §5 gate "kill-the-relay campaign → reconciliation reports zero
+  divergence" reads these gauges.
+- **What happened:** end-of-campaign drill read
+  `reconciliation_missing_publish/unprocessed/duplicate_effect` = NaN (×3)
+  while the job's own WARN logs showed real computed values minutes earlier.
+  Root cause (code + live repro): `ReconciliationJob.gauge(name)` passes a
+  THROWAWAY `new AtomicLong()` into `registry.gauge(name, …)`. Micrometer's
+  convenience overload keeps only a WEAK reference to the number and returns
+  the argument for chaining — so every tick `.set()`s a fresh discardable
+  object while the registered gauge still points at the constructor's first
+  AtomicLong, which nothing strongly references. Once GC collects it the
+  gauge reports NaN forever; actuator serializes it as quoted `"NaN"`
+  (exactly what the drill captured). Repro 2026-08-25 12:16: fresh boot on
+  :18085 → `reconciliation_missing_publish` and `outbox_pending_total` BOTH
+  `"NaN"` BEFORE any forced GC (startup GC cycles suffice); `jcmd GC.run`
+  changes nothing (already dead). Tick computation/logging is independent of
+  the dead references, which is why `[reconcile]` logs stayed truthful
+  throughout the campaign.
+- **Classification:** Implementation mistake (metrics wiring), guide-neutral.
+- **Minimal correction:** hold strong references — keep the five AtomicLongs
+  in a final map/fields inside the bean; register each exactly once from that
+  strong ref; tick mutates the SAME instances. Optionally log-and-continue on
+  tick exceptions so one bad query cannot silently freeze gauge freshness.
+- **Verification:** boot app → all five gauges numeric (not NaN) both before
+  AND after `jcmd GC.run`; values track DB state (pending count matches psql).
+
+## F-070-07 — Drill asserted 2 effects per walked trip but the contracted
+  consumer persists 3; one contaminated-run anomaly masked by NaN gauges
+
+- **Guide section/step:** scripts/drills-g070.sh per-trip completeness check
+  ("every walked trip has driver_assigned+started rows", asserts count = 2);
+  §5 gates E-3/E-1 evidence path.
+- **What happened:** campaign reconciliation reported "11998/11999 trips
+  missing effects". DB forensics (dev volume retained): g070 trips carry
+  {driver_assigned:14537, started:14419, completed:14144} notification rows;
+  per-trip distribution over fixtures = 3 rows ×14143, 2 rows ×277, 1 row
+  ×117 (the <3 buckets are kill-interrupted partial walks never appended to
+  WALKED). Of the 11,999 WALKED trips: 11,998 have EXACTLY 3 rows
+  (driver_assigned+started+completed — zero loss under 100 kills), 1 trip
+  (9c92573b…) has completed+driver_assigned but no started notification, and
+  its trip_transitions show a temporally impossible ordering
+  (TRIP_STARTED→TRIP_COMPLETED at .947 BEFORE DRIVER_AT_PICKUP→TRIP_STARTED
+  at .953, single walk invocation by idempotency-key cluster, only such pair
+  systemwide). The run was contaminated: multiple campaign relaunches
+  overlapped (opencode 03:27 relaunch vs earlier still-alive loop), and the
+  stability drill's `DELETE FROM outbox_events` destroyed relay evidence for
+  pre-stability trips, blocking full forensic closure of the anomaly.
+- **Classification:** Harness defects (two): (a) stale expectation — written
+  before the g070 consumer change that also persists trip.completed
+  (ANNOTATED_GUIDE_070 task 4/5 note); (b) harness hygiene — no single-
+  instance guard allowed overlapping campaigns, and the stability drill's
+  blanket DELETE destroys audit evidence.
+- **Minimal correction:** (a) assert the CONTRACTED multiset per walked trip:
+  exactly one row each of driver_assigned, started, completed (=3 rows);
+  (b) add a lockfile/pidfile guard refusing concurrent drill starts, and
+  replace the stability drill's `DELETE FROM outbox_events` with a
+  baseline-delta measurement (size growth over window) so evidence survives.
+- **Verification:** clean solo campaign re-run (W7): every walked trip has
+  exactly the 3-row multiset; zero MISSING_PUBLISH/UNPROCESSED/
+  DUPLICATE_EFFECT beyond accepted duplicate delivery once F-070-06 fix
+  makes gauges trustworthy.
