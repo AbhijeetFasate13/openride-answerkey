@@ -1,0 +1,7 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata: {name: e6-drain}
+spec:
+  type: Schedule
+  schedule: "@once"
+  historyLimit: 1

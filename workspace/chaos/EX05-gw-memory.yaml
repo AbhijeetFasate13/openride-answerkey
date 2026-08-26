@@ -1,0 +1,11 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata: {name: e5-gw-mem}
+spec:
+  mode: one
+  selector: {labelSelectors: {app: location-gateway}}
+  stressors:
+    memory:
+      workers: 2
+      size: "512MB"
+  duration: "5m"

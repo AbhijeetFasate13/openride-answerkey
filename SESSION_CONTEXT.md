@@ -443,3 +443,14 @@ Idempotent rebuild byte-identical. Full suite 53u+66IT SUCCESS.
 ADRs 030-032 · Run-11 CLEAN · SYNC pending fold into guide 090 §8 at commit.
 Efficiency loop honored: create→build→inspect→fix cycles all inside repo,
 tmp-* files to be purged at final hygiene. NEXT: 100 Observability/SLO.
+
+### Session 14 — 2026-08-26 (guide 130 CLOSED; →140 finale)
+
+Guide 130 chaos validation on live system: E2 PSP-slow (22/25 slow-success,
+breaker correctly closed at 12% fail ratio, M-2 intact), E7 broker blackout
+(outbox buffered, drained=231 zero-loss), E8 redis flush (nearby fails closed,
+no cascade). k8s-only experiments (E1/E3/E5/E6) shipped as Chaos Mesh manifests
+with honest NOT-EXECUTED markers. Runbooks + game-day report + ADR-042.
+Run-15 CLEAN-WITH-DISCLOSED-LIMITS. Harness bugs found & fixed live:
+shuf-missing-on-macOS, authorize-by-trip-id recurrence, stale-geo race.
+NEXT: 140 scale campaign (finale) → final hygiene.
