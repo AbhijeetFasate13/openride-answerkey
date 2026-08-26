@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 PORT="${APP_PORT:-18090}"
 N="${1:-300}"
 docker compose -p compose exec -T postgres psql -U openride -d openride -Atc \
-  "SELECT id FROM drivers WHERE status='OFFLINE' LIMIT $N" | tr -d '\r' > /tmp/g110-drivers.txt
+  "SELECT id FROM drivers ORDER BY random() LIMIT $N" | tr -d '\r' > /tmp/g110-drivers.txt
 i=0
 while read -r D; do
   [ -z "$D" ] && continue

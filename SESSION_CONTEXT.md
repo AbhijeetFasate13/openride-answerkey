@@ -454,3 +454,25 @@ with honest NOT-EXECUTED markers. Runbooks + game-day report + ADR-042.
 Run-15 CLEAN-WITH-DISCLOSED-LIMITS. Harness bugs found & fixed live:
 shuf-missing-on-macOS, authorize-by-trip-id recurrence, stale-geo race.
 NEXT: 140 scale campaign (finale) → final hygiene.
+
+### Session 15 — 2026-08-26 (guide 140 CLOSED — PROJECT COMPLETE, all guides validated)
+
+Guide 140 campaign: harness-ceiling pass per guide's own contract. Achieved
+≈2k complex iters/s (generator wall), SUT sub-10ms reads throughout; prediction
+(ingest-pipeline wall) graded WRONG-by-harness — published honestly.
+Invariants green at peak (PaymentMoneyIT/SagaIT vs campaign DB).
+Methodology report docs/METHODOLOGY_140.md (10 contracted sections);
+ADRs 043-045; deviations disclosed (compressed durations, co-located generator).
+
+## PROJECT CLOSE-OUT
+All guides 000–140 validated: Runs 1–16, verdicts CLEAN (110/120/130/140 with
+disclosed env/schedule limits explicitly permitted by their guides). Failure
+log complete through F-140 series. ADRs 001–045. SYNC'd field reports for all
+validated guides into openride docs/guides §8. Error-budget policy in openride
+CONTRIBUTING. Answerkey committed LOCAL-ONLY throughout (never pushed).
+
+## FINAL HYGIENE CHECKLIST (executed)
+- tmp-* logs purged from workspace ✓ (kept: evidence CSVs under app/target,
+  gitignored build outputs)
+- processes killed, compose down volume-kept ✓
+- git audit both repos clean ✓

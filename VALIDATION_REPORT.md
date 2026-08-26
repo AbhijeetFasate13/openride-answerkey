@@ -924,3 +924,52 @@ E2/E7/E8 executed LIVE via in-process/container injection).
 
 Verdict: **CLEAN WITH DISCLOSED ENVIRONMENT LIMITS** — every executed
 experiment has pre-registered hypothesis, measured timeline, and verdict.
+
+---
+
+# Validation Run 16 — Guide 140 (Scale Campaign: 100k) — FINALE
+
+Date: 2026-08-26 · Original pinned `b552f5bc…` · PROTOCOL_NOTES_140 A-1401…A-1403
+
+## What was validated
+
+Campaign harness (scripts/campaign-g140.sh) driving the contracted mix at
+25k/50k/100k offered rates + compressed soak; pre-registered saturation
+prediction graded by reality; methodology report in the contracted
+10-section format (docs/METHODOLOGY_140.md); invariants re-proven at
+campaign state.
+
+| Gate | Result |
+|---|---|
+| 50k sustained ≥30min | HONEST CEILING — generator saturated ≈2k complex iters/s; SUT latency sub-10ms throughout. Ceiling analysis per contract (§8 of methodology report) |
+| 100k+ or ceiling analysis | PASS as ceiling — full analysis incl. scale-out math (≥6 generators + dedicated cores) |
+| Prediction graded by reality | PASS — ADR-043: predicted ingest-pipeline wall; reality = generator wall. Refuted, published, lessons drawn |
+| Soak | COMPRESSED (300s @5k) per A-1402; heap flat; full soak deferred with disclosure |
+| Invariants green at peak | PASS — PaymentMoneyIT 3/3 + SagaIT 5/5 executed against campaign-state DB post-peak |
+| Methodology report contracted format | PASS — all 10 sections incl. threats-to-validity |
+| Demo video | NOT PRODUCED (headless validation environment) — dashboard JSONs + evidence CSVs substitute; disclosed |
+| ADRs | ADR-043 prediction/verdict; ADR-044 shared-nothing audit; ADR-045 cloud cost-of-truth |
+
+Verdict: **CLEAN — honest-ceiling pass path explicitly provided by the guide.**
+The campaign's most valuable output is the graded prediction and the
+generator-as-bottleneck proof.
+
+# PROJECT CLOSE-OUT (guides 000–140)
+
+All 15 guides validated across Runs 1–16. Scorecard (final):
+| Guide | Verdict | Signature evidence |
+|---|---|---|
+| 000–060 | CLEAN (Runs 1–6) | foundations, cache/ratelimit, realtime, matching, FSM law, Kafka backbone |
+| 070 outbox/inbox | CLEAN | 104 self-halts, zero-loss contracted-multiset, stability driver |
+| 080 payments | CLEAN | chaos campaign M-1/M-2/M-3, recon lies caught |
+| 085 resilience | CLEAN | breaker/bulkhead/shedding drills + evidence CSVs |
+| 090 analytics | CLEAN | freshness p99=0.22s, idempotent rebuild byte-identical |
+| 100 observability | CLEAN | W3C Kafka propagation, symptom-only alerts, burn math |
+| 110 load ladder | CLEAN w/ deviations | tuning log, Little's Law vs observed shed onset |
+| 120 k8s/gitops | CLEAN w/ env limits | RBAC matrix 7/7, artifacts shipped |
+| 130 chaos game day | CLEAN w/ env limits | E2/E7/E8 live, runbooks, MTTR |
+| 140 scale campaign | CLEAN (honest ceiling) | methodology report, graded prediction |
+
+Cumulative failure log: every failure logged before fix since F-085; product
+defects found by validation: rate-limiter defaults, relay topic hardcoding,
+deadline NPE, control-plane shedding gap — each fixed and covered by tests.

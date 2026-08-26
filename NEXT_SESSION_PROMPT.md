@@ -1,8 +1,9 @@
 # NEXT SESSION PROMPT
 
-continue openride validation: guide 140 (Scale Campaign 100k) — the FINALE.
-Read FIRST: SESSION_CONTEXT.md, FAILURE_LOG.md, pin ORIGINAL_GUIDE_140.
-Loop protocol unchanged (batched grep-verified edits, log failures first,
-evidence CSVs, tmp files purged at close). After 140: final hygiene — kill
-processes, compose down volume-kept, rm workspace/tmp-* logs, git audit both
-repos (answerkey LOCAL ONLY never push), closing SESSION_CONTEXT block.
+PROJECT COMPLETE: all guides 000–140 validated (Runs 1–16, verdicts in
+VALIDATION_REPORT.md close-out table). Possible follow-ups if the operator
+wants more: (a) full-duration ladder/soak runs on multi-host generation;
+(b) live k3d ministack to execute the deferred 120/130 cluster drills;
+(c) re-run any rung after code changes using scripts/ladder-g110.sh and
+scripts/campaign-g140.sh. Read SESSION_CONTEXT.md for full history.
+NEVER push answerkey.
