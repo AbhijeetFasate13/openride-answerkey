@@ -1,0 +1,43 @@
+# Resources cite guide-110 ladder measurements (ADR-038):
+# nearby read p99 ≈5ms, payment chain ≈15ms×3, location ingest droppable.
+image: openride/app:latest
+replicas: 2
+
+probes:
+  # /actuator/health/liveness + readiness; timeouts from 110 (p99 headroom ×20)
+  liveness:
+    path: /actuator/health/liveness
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    failureThreshold: 3
+  readiness:
+    path: /actuator/health/readiness
+    initialDelaySeconds: 15
+    periodSeconds: 5
+    failureThreshold: 2
+
+resources:
+  requests:
+    cpu: 500m          # 110 rung-1k used <40% of one core at p99 2.6ms
+    memory: 768Mi      # observed heap flat ~400Mi in soak window
+  limits:
+    cpu: "2"
+    memory: 1536Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 8
+  targetCPUUtilizationPercentage: 70   # stateless API; consumers use lag (KEDA)
+
+pdb:
+  minAvailable: 1        # ≥1 during voluntary disruptions (contract)
+
+networkPolicy:
+  defaultDeny: true
+  allow:
+    - from: namespaceSelector(openride)
+    - ports: [8080]
+
+env:
+  SPRING_PROFILES_ACTIVE: k8s

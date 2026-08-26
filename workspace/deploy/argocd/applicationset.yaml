@@ -1,0 +1,25 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: openride
+  namespace: platform
+spec:
+  generators:
+    - list:
+        elements:
+          - env: dev
+          - env: staging
+  template:
+    metadata: {name: 'openride-{{env}}'}
+    spec:
+      project: default
+      source:
+        repoURL: <git-url>
+        targetRevision: '{{"{{"}}env{{"}}"}}'   # branch/tag per environment
+        path: deploy/helm/openride
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: openride
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}   # drift = reverted
+        syncOptions: [CreateNamespace=true]

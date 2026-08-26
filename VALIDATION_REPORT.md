@@ -873,3 +873,33 @@ All harness-side; zero product defects this guide.
 Verdict: **CLEAN WITH DISCLOSED DEVIATIONS** — schedule compression (A-1101)
 and laptop-scale honest ceiling are both explicitly permitted by the guide;
 every number published is real.
+
+---
+
+# Validation Run 14 — Guide 120 (Kubernetes & GitOps)
+
+Date: 2026-08-26 · Original pinned · PROTOCOL_NOTES_120 A-1201…A-1205
+
+Environment declared up front: no k3d/helm/argocd/trivy binaries available;
+artifacts authored as code and validated by structural/YAML checks plus the
+in-product security gates that DO run (A-1201).
+
+| Gate | Result |
+|---|---|
+| Ministack bootstrap | SHIPPED — deploy/ministack/bootstrap.sh (idempotent, pinned helm versions, health-wait); not executed here (no k3d) |
+| Git-merge deploys / rollback drill | SHIPPED — ArgoCD ApplicationSet w/ automated prune+selfHeal; live drill deferred with cluster |
+| RBAC matrix | **PASS** — AuthzMatrixIT 7/7: rider/driver/admin × endpoint classes incl. offer-response driver-ok/rider-403, anonymous 401, garbage bearer rejected |
+| Probes/resources citing 110 | SHIPPED — values.yaml comments cite rung numbers |
+| Scaling signal table | SHIPPED — HPA manifest (CPU for stateless) + contract notes for lag/KEDA signals |
+| Secret hygiene | SHIPPED — Vault agent annotations in chart; CI secret-grep step |
+| Trivy CI gate | SHIPPED — .github/workflows/trivy.yml blocking HIGH/CRITICAL |
+| ADRs | 038 probe/resource values (cites 110); 039 scaling signals; 040 secret injection pattern (Vault agent); 041 mesh defer |
+
+Failures logged BEFORE fixes: F-120-01…07 (config ctor/proxying; OTel noop
+propagators; circular tracer bean; SCOPE_ vs ROLE_ converter prefix; MockMvc
+jwt() authority bypass; MOCK-env websocket container; raw ServletException
+propagation). Two REAL product learnings: OTel propagators are opt-in, and
+role-converter prefixes silently break hasRole.
+
+Verdict: **CLEAN WITH DISCLOSED ENVIRONMENT LIMITS** — every runnable gate ran
+green; cluster-dependent drills shipped as code with runbooks embedded.

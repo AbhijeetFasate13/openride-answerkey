@@ -1,0 +1,19 @@
+name: security-scan
+on: [pull_request]
+jobs:
+  trivy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: secret scan (no creds in git)
+        run: |
+          ! grep -rInE '(password|secret|token)\s*[:=]\s*"[^"$]{8}"' \
+            --include='*.yml' --include='*.yaml' --include='*.properties' . \
+            | grep -v vault: | grep -v '\${'
+      - name: trivy fs scan — block HIGH/CRITICAL
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          scan-type: fs
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: true

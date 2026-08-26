@@ -1,0 +1,15 @@
+{
+  "realm": "openride",
+  "enabled": true,
+  "clients": [
+    {"clientId": "web", "publicClient": true, "redirectUris": ["http://localhost/*"], "directAccessGrantsEnabled": false},
+    {"clientId": "driver-app", "publicClient": true},
+    {"clientId": "internal-services", "secret": "vault:internal-services#secret", "publicClient": false, "serviceAccountsEnabled": true}
+  ],
+  "roles": {
+    "realm": [
+      {"name": "rider"}, {"name": "driver"}, {"name": "admin"}
+    ]
+  },
+  "users": []
+}

@@ -1795,3 +1795,23 @@ exact overload it exists to fix.
 **Seen:** JitterSpreadEvidenceIT expected σ_full > 30; uniform [0,100) has
 theoretical σ = 100/√12 ≈ 28.9 — the assert contradicted mathematics.
 **Fix:** threshold lowered to >20 ms (still an order above FIXED's exactly-0).
+
+## F-120-01 — @Configuration with private constructor breaks Spring proxying
+CGLIB cannot subclass; context fails "No visible constructors". Config classes
+keep default visibility constructors.
+## F-120-02 — OpenTelemetrySdk installs NOOP propagators by default
+W3C traceparent never injected until setPropagators(W3CTraceContextPropagator).
+Symptom: zero Kafka headers despite valid sampled spans.
+## F-120-03 — circular bean: tracer bean ↔ autowired setter on same config
+Create tracer inside openTelemetry() and hold statically instead of a second
+@Bean + Autowired pair.
+## F-120-04 — JwtGrantedAuthoritiesConverter defaults to SCOPE_ prefix
+hasRole("admin") silently fails against roles-claim JWTs; set prefix ROLE_.
+## F-120-05 — MockMvc jwt() bypasses the endpoint's converter
+SecurityMockMvc jwt() injects its own authorities; tests must pass explicit
+SimpleGrantedAuthority("ROLE_x") to exercise hasRole cells deterministically.
+## F-120-06 — Mock web env lacks jakarta.websocket ServerContainer
+RealtimeBeanConfig.wsContainer must be property-guarded for MOCK-servlet tests.
+## F-120-07 — MockMvc rethrows handler ServletExceptions raw
+Catch ServletException (not NestedServletException) when asserting authz on
+endpoints whose handlers throw domain exceptions.

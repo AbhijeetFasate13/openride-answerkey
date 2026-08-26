@@ -21,6 +21,8 @@ public class RealtimeBeanConfig {
 
   @Bean
   @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+  @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+      value = "realtime.ws-container", havingValue = "true", matchIfMissing = true)
   public ServletServerContainerFactoryBean wsContainer() {
     var c = new ServletServerContainerFactoryBean();
     c.setMaxSessionIdleTimeout(60_000L); // backstop for dead connections
