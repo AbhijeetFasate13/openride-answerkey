@@ -18,9 +18,22 @@ public class SlowMockAdapter extends ReliableMockAdapter {
 
   @Override public String name() { return "slow"; }
 
+  volatile long latencyMinMs = 2000;
+  volatile long latencyMaxMs = 30000;
+
+  public void applyLatency(long minMs, long maxMs) {
+    this.latencyMinMs = minMs;
+    this.latencyMaxMs = Math.max(minMs, maxMs);
+  }
+
+  /** null ⇒ interrupted before deciding (caller gave up; nothing recorded). */
   @Override Recorded decideFirstOutcome(String op, UUID paymentId) {
-    try { Thread.sleep(2000 + (long) (Math.random() * 28000)); }
-    catch (InterruptedException ignored) { }
+    long span = latencyMaxMs - latencyMinMs;
+    try {
+      Thread.sleep(latencyMinMs + (long) (Math.random() * span));
+    } catch (InterruptedException ignored) {
+      return null;
+    }
     return super.decideFirstOutcome(op, paymentId);
   }
 }

@@ -64,7 +64,8 @@ public class FlakyMockAdapter extends AbstractMockAdapter implements PaymentAdap
     return execute("refund", p, a, k);
   }
 
-  public static class PspTimeoutException extends RuntimeException {
+  public static class PspTimeoutException extends RuntimeException
+      implements com.openride.resilience.RetryableFailure {
     public PspTimeoutException(String op, String ref) { super(op + " timed out; psp_ref=" + ref); }
   }
   public static class PspUnknownStateException extends RuntimeException {

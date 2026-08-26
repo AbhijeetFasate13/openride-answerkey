@@ -414,3 +414,19 @@ Guide 080 (Payments, Ledger & Settlement — the flagship) validated end-to-end:
   g070 lessons; deviation on log-before-fix ORDER disclosed, not hidden.
 - Queue: **085 Resilience Patterns next** (slow-PSP profile already built for
   it) → 090 Analytics/ClickHouse → … NEVER push answerkey.
+
+### Session 11 — 2026-08-26 (guide 085 CLOSED; multi-guide loop to 140 initiated)
+
+Guide 085 validated end-to-end in-loop: pin(95629b9c)+notes(A-851..862) → hand-
+rolled timeout/retry(FULL-jitter)/breaker/bulkhead/shedding over g080 spine →
+12 failures logged PRE-fix (protocol restored) → suite 53u+61IT green → five
+ADRs 025-029 → evidence CSVs in target/evidence/g085 → drills-g080 INVARIANTS
+re-proof PASS (M-1/M-2/M-3/recon all green on resilient build; converged=197).
+Key lessons banked: URLConnection ~1s phantom latency (use JDK client for
+evidence); sequential medians hide queue collapse (measure concurrently against
+verified occupancy); EXEMPT must short-circuit shedding BEFORE thresholds;
+latch-swap race → flag+monitor parks; adapter monitor serialized PSP calls →
+putIfAbsent memory unlocked concurrency while keeping M-2/M-3.
+Run-10 verdict CLEAN · SYNC'd 7 compact field reports to guide 085 §8.
+Operator directive: continue create→build→inspect→fix loop through guide 140,
+temp files inside repo cleaned at close. Queue: 090 → 100 → 110 → 120 → 130 → 140.

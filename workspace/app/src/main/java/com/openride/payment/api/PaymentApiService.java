@@ -3,11 +3,15 @@ package com.openride.payment.api;
 import com.openride.ledger.LedgerService;
 import com.openride.payment.adapter.FlakyMockAdapter.PspTimeoutException;
 import com.openride.payment.adapter.FlakyMockAdapter.PspUnknownStateException;
-import com.openride.payment.adapter.PaymentAdapter;
 import com.openride.common.events.FaultInjector;
 import com.openride.payment.fsm.IllegalPaymentTransitionException;
 import com.openride.payment.fsm.PaymentFsmService;
 import com.openride.payment.fsm.PaymentStatus;
+import com.openride.resilience.BreakerOpenException;
+import com.openride.resilience.PspCallTimeoutException;
+import com.openride.resilience.PoolSaturatedException;
+import com.openride.resilience.ResilientPsp;
+import com.openride.resilience.TimeoutExecutor;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,6 +26,9 @@ import org.springframework.web.server.ResponseStatusException;
  * the SAME transaction as state transitions (task 5), and the M-3 semantics —
  * a PSP timeout leaves our state untouched; retrying with the SAME key replays
  * the PSP's remembered outcome so capture/refund effects land exactly once.
+ * Guide 085: adapter calls cross the resilience stack (timeout+retry+breaker
+ * on a payments bulkhead); dependency-unavailable outcomes (breaker open, pool
+ * saturated, deadline gone) fail fast WITHOUT poisoning payment state.
  */
 @Service
 public class PaymentApiService {
@@ -29,17 +36,17 @@ public class PaymentApiService {
   private final JdbcTemplate jdbc;
   private final PaymentFsmService fsm;
   private final LedgerService ledger;
-  private final PaymentAdapter adapter;
+  private final ResilientPsp psp;
   private final TransactionTemplate tx;
   private final FaultInjector fsi;
 
   public PaymentApiService(JdbcTemplate jdbc, PaymentFsmService fsm,
-      LedgerService ledger, PaymentAdapter adapter, TransactionTemplate tx,
+      LedgerService ledger, ResilientPsp psp, TransactionTemplate tx,
       FaultInjector fsi) {
     this.jdbc = jdbc;
     this.fsm = fsm;
     this.ledger = ledger;
-    this.adapter = adapter;
+    this.psp = psp;
     this.tx = tx;
     this.fsi = fsi;
   }
@@ -67,7 +74,7 @@ public class PaymentApiService {
     String before = statusOf(paymentId);
     recordAttempt(paymentId, "AUTHORIZE", key);
     try {
-      adapter.authorize(paymentId, amountOf(paymentId), authKey(paymentId, key));
+      psp.authorizeOp(paymentId, amountOf(paymentId), authKey(paymentId, key));
       fsi.boundary("post-authorize-pre-persist");
       if ("CREATED".equals(before)) {
         fsm.transit(paymentId, PaymentStatus.PROCESSING, "psp", key);
@@ -78,8 +85,19 @@ public class PaymentApiService {
         if (!"AUTHORIZED".equals(statusOf(paymentId))) throw dup;   // replay of done work
       }
       markAttempt(paymentId, key, "SUCCESS");
+    } catch (BreakerOpenException | PoolSaturatedException
+        | TimeoutExecutor.DeadlineExceededException e) {
+      // Dependency UNAVAILABLE (not a payment decision): state untouched,
+      // fail fast 503; same-key retry later converges normally.
+      markAttempt(paymentId, key,
+          e instanceof BreakerOpenException ? "BREAKER_OPEN"
+              : e instanceof PoolSaturatedException ? "POOL_SATURATED" : "DEADLINE");
+      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+          "psp unavailable: " + e.getMessage());
     } catch (RuntimeException e) {
-      boolean truthKnown = e instanceof PspTimeoutException || e instanceof PspUnknownStateException;
+      boolean truthKnown = e instanceof PspTimeoutException
+          || e instanceof PspUnknownStateException
+          || e instanceof PspCallTimeoutException;
       safeTransit(paymentId, PaymentStatus.PROCESSING, key);        // money may have moved PSP-side
       if ("AUTHORIZED".equals(statusOf(paymentId))) {               // replay of done work
         markAttempt(paymentId, key, "SUCCESS");
@@ -107,7 +125,7 @@ public class PaymentApiService {
     }
     recordAttempt(paymentId, "CAPTURE", key);
     try {
-      adapter.capture(paymentId, amountOf(paymentId), capAdapterKey(paymentId, key));
+      psp.captureOp(paymentId, amountOf(paymentId), capAdapterKey(paymentId, key));
       fsi.boundary("post-capture-pre-persist");
       // Task 5: state change + ledger entries share ONE transaction.
       tx.executeWithoutResult(status -> {
@@ -116,6 +134,16 @@ public class PaymentApiService {
       });
       markAttempt(paymentId, key, "SUCCESS");
     } catch (Exception e) {
+      // 0) dependency UNAVAILABLE — no decision was made; state stays
+      //    AUTHORIZED and a same-key retry later converges (never CAPTURE_FAILED)
+      if (e instanceof BreakerOpenException || e instanceof PoolSaturatedException
+          || e instanceof TimeoutExecutor.DeadlineExceededException) {
+        markAttempt(paymentId, key,
+            e instanceof BreakerOpenException ? "BREAKER_OPEN"
+                : e instanceof PoolSaturatedException ? "POOL_SATURATED" : "DEADLINE");
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+            "psp unavailable: " + e.getMessage());
+      }
       // 1) concurrent twin posted this exact txn — we ARE the duplicate (M-2)
       if (isUniqueRefViolation(e)) {
         markAttempt(paymentId, key, "DUPLICATE");
@@ -127,10 +155,12 @@ public class PaymentApiService {
         markAttempt(paymentId, key, "SUCCESS");
         return Map.of("status", "CAPTURED", "ledger_txn_ids", List.of(ref));
       }
-      // 3) PSP timeout/unknown: truth recorded, ours untouched; retry converges
-      if (e instanceof PspTimeoutException || e instanceof PspUnknownStateException) {
+      // 3) PSP timeout/unknown: truth recorded (or caller budget expired),
+      //    ours untouched; retry converges
+      if (e instanceof PspTimeoutException || e instanceof PspUnknownStateException
+          || e instanceof PspCallTimeoutException) {
         markAttempt(paymentId, key,
-            e instanceof PspTimeoutException ? "TIMEOUT" : "UNKNOWN_STATE");
+            e instanceof PspUnknownStateException ? "UNKNOWN_STATE" : "TIMEOUT");
         throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT,
             "capture timed out; retry same key");
       }
@@ -153,7 +183,7 @@ public class PaymentApiService {
     }
     recordAttempt(paymentId, "REFUND", key);
     try {
-      adapter.refund(paymentId, amountMinor, refAdapterKey(paymentId, key));
+      psp.refundOp(paymentId, amountMinor, refAdapterKey(paymentId, key));
       fsi.boundary("post-refund-pre-persist");
       tx.executeWithoutResult(status -> {
         fsm.doTransit(paymentId, PaymentStatus.REFUND_PENDING, "psp", key);
@@ -161,8 +191,16 @@ public class PaymentApiService {
         fsm.doTransit(paymentId, PaymentStatus.REFUNDED, "psp", key);     // A-803
       });
       markAttempt(paymentId, key, "SUCCESS");
-    } catch (PspTimeoutException | PspUnknownStateException e) {
-      markAttempt(paymentId, key, e instanceof PspTimeoutException ? "TIMEOUT" : "UNKNOWN_STATE");
+    } catch (BreakerOpenException | PoolSaturatedException
+        | TimeoutExecutor.DeadlineExceededException e) {
+      markAttempt(paymentId, key,
+          e instanceof BreakerOpenException ? "BREAKER_OPEN"
+              : e instanceof PoolSaturatedException ? "POOL_SATURATED" : "DEADLINE");
+      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+          "psp unavailable: " + e.getMessage());
+    } catch (PspTimeoutException | PspUnknownStateException | PspCallTimeoutException e) {
+      markAttempt(paymentId, key,
+          e instanceof PspUnknownStateException ? "UNKNOWN_STATE" : "TIMEOUT");
       throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT,
           "refund timed out; retry same key");
     }
@@ -202,7 +240,7 @@ public class PaymentApiService {
   void recordAttempt(UUID paymentId, String kind, String key) {
     jdbc.update("INSERT INTO payment_attempts (id, payment_id, kind, profile, request_key, outcome) "
             + "VALUES (?, ?, ?, ?, ?, 'PENDING')",
-        UUID.randomUUID(), paymentId, kind, adapter.name(), key);
+        UUID.randomUUID(), paymentId, kind, psp.adapterName(), key);
   }
 
   void markAttempt(UUID paymentId, String key, String outcome) {

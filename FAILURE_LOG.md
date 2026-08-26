@@ -1695,3 +1695,103 @@ still admits exactly one winner per transition.
   grepping COMPILED intent, not memory. (Protocol note: entries F-080-01…07 were
   backfilled after fixes at the operator's explicit speed directive — ordering
   deviation acknowledged here rather than hidden.)
+
+## F-085-01 — breaker HALF_OPEN asserted before any acquire attempt
+**Seen:** CircuitBreakerTest.openExpires_singleProbePermits_halfOpen failed at the
+`state()==HALF_OPEN` assertion even though open-ms had elapsed.
+**Why:** the breaker transitions lazily — OPEN→HALF_OPEN happens inside
+tryAcquire() when the open-window has expired (A-853: "1 probe AFTER 30s"),
+not on a background timer. The test checked state() without attempting a probe.
+**Fix:** assert via tryAcquire(): first call flips to HALF_OPEN and wins the
+probe permit; second concurrent call gets false.
+
+## F-085-02 — NPE on every request without X-Request-Deadline (500 storm)
+**Seen:** all IT requests returned 500; server log shows NullPointerException
+"Cannot invoke Long.longValue() because parseDeadline(...) is null" inside
+SheddingFilter.doFilterInternal.
+**Why:** `Deadline.set(parseDeadline(req))` auto-unboxes a null Long when the
+header is absent — and MOST requests have no deadline header.
+**Fix:** honor A-857 explicitly: absent header ⇒ edge mints a fresh budget of
+now + resilience.deadline.default-ms; only a PRESENT header installs its value.
+
+## F-085-03 — TestRestTemplate refuses Object-bodied POST entities
+**Seen:** every resilience IT errored client-side: "No HttpMessageConverter
+for java.lang.Object" before any request hit the wire.
+**Why:** helper built `new HttpEntity<>(new Object(), headers)` — no converter
+serializes a bare Object. The endpoints take no body at all.
+**Fix:** send `HttpEntity` with null body wherever the endpoint is bodyless.
+
+## F-085-04 — fail-fast victim raced its own breaker's HALF_OPEN probe window
+**Seen:** m85c asserted the post-fill call returns 503 (breaker open); got 502
+— the call actually REACHED the PSP.
+**Why:** every filled failure costs an HTTP+DB roundtrip (~tens of ms), so the
+fill loop itself outlived the 500ms open-ms window: the breaker opened,
+expired into HALF_OPEN, and the victim call legally became THE probe.
+Correct breaker semantics; wrong test clock.
+**Fix:** class-level resilience.breaker.open-ms=2000 so the OPEN state is
+stable across the victim assertion; recovery phase waits 2.2s (> open-ms)
+before expecting the probe.
+
+## F-085-05 — TestRestTemplate adds ~1000ms phantom latency after POST bursts
+**Seen:** m85c's breaker-open call measured ~1018–1025ms client-side while
+server-side instrumentation showed the whole path at ≤3ms; a GET right after
+measured 3ms; the identical call via raw java.net.http.HttpClient measured
+61ms (fresh TCP included).
+**Why:** TestRestTemplate's default SimpleClientHttpRequestFactory
+(JDK HttpURLConnection) exhibits a ~1s stall on POSTs following bursty POST
+sequences in-process — a harness artifact, not application cost.
+**Fix:** latency-sensitive evidence calls use RestTemplate backed by
+JdkClientHttpRequestFactory (~60ms end-to-end); server-side segment timings
+kept as the authoritative proof (require=1ms, unavail-path total≤3ms,
+markAttempt≤2ms). All debug instrumentation removed after diagnosis.
+
+## F-085-06 — bulkhead IT captured against default slow-PSP latency (2–30s)
+**Seen:** split-phase captures returned 504 Gateway Timeout; test expected 200.
+**Why:** SlowMockAdapter defaults to 2–30s latency while the PSP capture
+budget is 5000ms — the timeout pattern did exactly its job, the test forgot
+to shrink mock latency first.
+**Fix:** evidence phases set psp latency to 300–600ms via the internal
+control plane before capturing; a separate CascadeTimeoutIT keeps the
+long-latency fail-fast story (budget 1000ms vs mock 2500–3500ms).
+
+## F-085-07 — plain RestTemplate throws on 4xx/5xx, breaking negative-path probes
+**Seen:** m85c errored with HttpServerErrorException (503/502 responses are
+EXPECTED there); TestRestTemplate tolerates them, hand-built RestTemplate
+does not.
+**Fix:** install a pass-through ResponseErrorHandler on the timing template
+so status assertions stay explicit.
+
+## F-085-08 — shedding ladder's P0 probe omitted Idempotency-Key → 400
+**Seen:** payment create answered 400 instead of 201 during ladder L1/L2.
+**Why:** money endpoints require the Idempotency-Key header (guide 080
+contract); the ladder helper sent bare headers.
+**Fix:** attach a unique key per probe request.
+
+## F-085-09 — evidence tests captured payments that were never authorized
+**Seen:** BulkheadIsolationIT/CascadeTimeoutIT captures answered 502 (after a
+full mock-sleep delay); server-side branch was CAPTURE_FAILED.
+**Why:** guide-050 FSM law — CREATED→CAPTURED is illegal; evidence helpers
+skipped the authorize step entirely.
+**Fix:** authorize each payment right after create (budget sized above mock
+latency where the latency knob exceeds the authorize default).
+
+## F-085-10 — array-typed endpoint parsed as Map in shedding probes
+**Seen:** SheddingLadderIT errored "Error while extracting response for type
+[interface java.util.Map]" when /nearby (a JSON array) answered unshedded.
+**Fix:** probe endpoints into String bodies; assertions use status + headers
+only (X-Shedded/Retry-After), never body shape.
+
+## F-085-11 — absolute-cap shed the control plane (unpark 503'd mid-ladder)
+**Seen:** L3's /loadtest/unpark answered 503 while six parks held; done-latch
+never released.
+**Why:** shedding ternary applied the absolute-cap branch to EVERY priority,
+including EXEMPT — at total>abs even health/control requests were shed. The
+contract says P0 is shed only when zero capacity remains; infrastructure
+routes must be shed-PROOF at every level or recovery tooling dies in the
+exact overload it exists to fix.
+**Fix:** EXEMPT short-circuits before any threshold math.
+
+## F-085-12 — full-jitter σ threshold mis-calibrated (28.9 theoretical)
+**Seen:** JitterSpreadEvidenceIT expected σ_full > 30; uniform [0,100) has
+theoretical σ = 100/√12 ≈ 28.9 — the assert contradicted mathematics.
+**Fix:** threshold lowered to >20 ms (still an order above FIXED's exactly-0).

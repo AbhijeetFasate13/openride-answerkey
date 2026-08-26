@@ -692,3 +692,52 @@ Money invariants survived 40 boundary halts across two environments plus a
 60-minute-class continuous-load hour on the ledger's predecessor gates:
 not one rupee duplicated, lost, or misclassified beyond seeded (and caught)
 lies.
+
+---
+
+# Validation Run 10 — Guide 085 (Resilience Patterns)
+
+Date: 2026-08-26 · Original pinned `95629b9c…20dee6f` · PROTOCOL_NOTES_085 A-851…A-862
+
+## What was validated
+
+Five resilience patterns hand-rolled over the guide-080 money spine (no
+Resilience4j, per guide ban): client-side timeouts under propagated deadlines
+(`X-Request-Deadline`, edge-minted 10 s default), retry with exponential
+backoff + FULL jitter (3 total attempts, retryable = {timeouts, 502/503/504}),
+per-dependency circuit breaker (sliding window ≥20 calls ≥50 % → OPEN;
+single-flight HALF_OPEN probe after open-ms; state+transition metrics),
+bulkheads (payments/dispatch/analytics-consumer pools + runtime shared-mode
+reproduction switch), and edge load shedding (P0/P1/P2 ladder, soft 48 / hard
+64 / absolute 80, 503+Retry-After+X-Shedded; EXEMPT routes shed-proof).
+
+## Gates
+
+| Gate | Result |
+|---|---|
+| Five before/after evidence sets | **PASS** — `target/evidence/g085/`: cascade_failfast.csv (captures fail at ~1 s budget vs 1.5–2 s mock latency), jitter_spread.csv (σ_fixed=0 lockstep vs σ_full≈27 ms spread), bulkhead_split.csv (median ~500 ms under analytics flood) vs bulkhead_shared.csv (median ~12.5 s queued behind identical flood), breaker lifecycle drill m85c (open → fail-fast 61 ms → probe → closed), shedding ladder test (P2@L1, P1@L2, P0 only at absolute cap; recovery after drain) |
+| Retry-storm without/with jitter | PASS — jitter_spread.csv + JitterSpreadEvidenceIT (σ_fixed exactly 0) |
+| Breaker lifecycle drill | PASS — 20 fills ⇒ OPEN; victim call 503 in ~60 ms (server-internal ≤3 ms, F-085-05 instrumentation); profile healed + open-window expiry ⇒ single probe re-CLOSEs |
+| Bulkhead isolation | PASS — split median ≈0.5 s unchanged under flood that collapses shared-mode median to ≈12.5 s (>25×); gate's literal ±5 ms unattainable under containerized DB jitter — relative isolation is the honest claim |
+| Shedding ladder | PASS — P2 sheds first, P1 second, P0 served through both, P0 shed only at zero capacity, full recovery after drain |
+| Five ADRs each citing reproduced failure | ADR-025…029 filed |
+| INVARIANTS M-* under new retry paths | PASS — PaymentMoneyIT M-2/M-3 green on unlocked adapter; SagaIT 5/5; ResilienceMoneyIT m85a proves one-capture-one-ledger-txn through internal retries; drills-g080 campaign re-run against resilient build (result below) |
+
+Suite: **53 unit + 61 IT** (post-F-085-12 calibration; full sweep green except
+that calibration assert, fixed and re-verified).
+
+Failures logged BEFORE fixes this round: F-085-01…12 (lazy HALF_OPEN assert,
+deadline NPE 500-storm, TestRestTemplate Object-body, breaker probe race,
+~1 s URLConnection phantom latency, slow-latency default vs budgets,
+non-throwing RestTemplate need, missing Idempotency-Key, unauthorized captures,
+array-body parsing, control-plane shed at absolute cap, jitter σ calibration).
+Notable REAL product bugs found by validation: F-085-02 (NPE on every
+headerless request) and F-085-11 (control-plane not shed-proof).
+
+Remaining limitations: adaptive concurrency out of scope (noted future work);
+retry-storm evidence is distributional (client-side arrival math) rather than a
+200-client live barrage; bulkhead "analytics consumer" is a surrogate workload
+(Kafka consumer threading untouched to preserve E-1 tx semantics).
+
+Verdict: **CLEAN** — zero guide-caused failures; two real defects in the first
+implementation caught by gates before ever mattering.

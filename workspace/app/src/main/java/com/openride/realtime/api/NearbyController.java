@@ -1,11 +1,16 @@
 package com.openride.realtime.api;
 
 import com.openride.realtime.infra.LocationStore;
+import com.openride.resilience.Bulkheads;
+import com.openride.resilience.PoolSaturatedException;
+import com.openride.resilience.TimeoutExecutor;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResults;
 import org.springframework.data.geo.Metrics;
+import org.springframework.http.HttpStatus;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -28,11 +33,17 @@ public class NearbyController {
   private final LocationStore store;
   private final StringRedisTemplate redis;
   private final Timer readLatency;
+  private final Bulkheads bulkheads;
+  private final TimeoutExecutor timeouts = new TimeoutExecutor();
+  private final long budgetMs;
 
   public NearbyController(LocationStore store, StringRedisTemplate redis,
-      MeterRegistry registry) {
+      MeterRegistry registry, Bulkheads bulkheads,
+      @Value("${resilience.timeout.nearby-ms:800}") long budgetMs) {
     this.store = store;
     this.redis = redis;
+    this.bulkheads = bulkheads;
+    this.budgetMs = budgetMs;
     this.readLatency = Timer.builder("nearby_read_latency_seconds")
         .register(registry);
   }
@@ -49,13 +60,27 @@ public class NearbyController {
     if (limit < 1) limit = 1;
     if (limit > 50) limit = 50;
 
-    GeoResults<RedisGeoCommands.GeoLocation<String>> results = redis.opsForGeo()
-        .search(LocationStore.GEO_KEY,
-            GeoReference.fromCoordinate(new org.springframework.data.geo.Point(lng, lat)),
-            new Distance(radius_m, Metrics.NEUTRAL),
-            RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
-                .sortAscending()
-                .limit(limit * 3));
+    // Redis reads are a real dependency hop: run on the dispatch bulkhead
+    // under the propagated deadline so a slow cache can't starve payments.
+    final int fRadius = radius_m;
+    final int fLimit = limit;
+    GeoResults<RedisGeoCommands.GeoLocation<String>> results;
+    try {
+      results = timeouts.call(bulkheads.pool(Bulkheads.DISPATCH), "nearby-search",
+          budgetMs,
+          () -> redis.opsForGeo()
+              .search(LocationStore.GEO_KEY,
+                  GeoReference.fromCoordinate(new org.springframework.data.geo.Point(lng, lat)),
+                  new Distance(fRadius, Metrics.NEUTRAL),
+                  RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
+                      .sortAscending()
+                      .limit(fLimit * 3)));
+    } catch (com.openride.resilience.PspCallTimeoutException | PoolSaturatedException
+        | TimeoutExecutor.DeadlineExceededException e) {
+      readLatency.record(System.nanoTime() - t0, TimeUnit.NANOSECONDS);
+      throw new org.springframework.web.server.ResponseStatusException(
+          HttpStatus.SERVICE_UNAVAILABLE, "nearby unavailable: " + e.getMessage());
+    }
 
     List<UUID> candidateIds = new ArrayList<>();
     if (results != null) {

@@ -102,3 +102,35 @@ webhook:
 
 settlement:
   sweep-ms: 5000
+
+# Guide 085 — resilience patterns (contracts §3; ADR-025..029)
+resilience:
+  internal-enabled: false
+  timeout:
+    psp:
+      authorize-ms: 3000
+      capture-ms: 5000
+      refund-ms: 5000
+    nearby-ms: 800
+  deadline:
+    default-ms: 10000          # edge budget when no X-Request-Deadline header
+  retry:
+    max-attempts: 3            # TOTAL calls (1 + 2 retries)
+    base-ms: 100               # exponential base ×2^n
+    jitter: FULL               # FULL|FIXED|NONE — FIXED/NONE are evidence-only
+  breaker:
+    min-calls: 20
+    failure-ratio: 0.5         # OPEN at ≥50% failures over ≥min-calls window
+    open-ms: 30000             # HALF_OPEN single probe after this long OPEN
+  bulkhead:
+    mode: split                # split=contract pools | shared=reproduction mode
+    queue-capacity: 64
+    payments.threads: 16
+    dispatch.threads: 8
+    analytics-consumer.threads: 4
+    shared.threads: 16
+  shedding:
+    soft-cap: 48               # >soft ⇒ shed P2
+    hard-cap: 64               # >hard ⇒ shed P1 too
+    absolute-cap: 80           # >abs  ⇒ shed even P0 (zero capacity left)
+    retry-after-s: 2
