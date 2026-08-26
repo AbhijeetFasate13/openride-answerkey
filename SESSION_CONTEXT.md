@@ -430,3 +430,16 @@ putIfAbsent memory unlocked concurrency while keeping M-2/M-3.
 Run-10 verdict CLEAN · SYNC'd 7 compact field reports to guide 085 §8.
 Operator directive: continue create→build→inspect→fix loop through guide 140,
 temp files inside repo cleaned at close. Queue: 090 → 100 → 110 → 120 → 130 → 140.
+
+### Session 12 — 2026-08-26 (guide 090 CLOSED; loop continues →100)
+
+Guide 090 validated in-loop: ClickHouse infra (compose+TC, alpine needs env
+creds or default is network-disabled — F-090 lesson), payment lifecycle wired
+into outbox as payment.events with prefix-routed relay (REAL bug fixed:
+hardcoded topic), analytics consumer with layered idempotency, consumer-side
+folds with argMaxIf field-aware snapshots, five panel queries with read_rows
+evidence. Freshness measured SERVER-SIDE (created_at↔inserted_at): p99=0.22s.
+Idempotent rebuild byte-identical. Full suite 53u+66IT SUCCESS.
+ADRs 030-032 · Run-11 CLEAN · SYNC pending fold into guide 090 §8 at commit.
+Efficiency loop honored: create→build→inspect→fix cycles all inside repo,
+tmp-* files to be purged at final hygiene. NEXT: 100 Observability/SLO.

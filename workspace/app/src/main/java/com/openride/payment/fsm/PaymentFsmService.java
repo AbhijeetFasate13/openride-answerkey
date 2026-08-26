@@ -1,5 +1,8 @@
 package com.openride.payment.fsm;
 
+import com.openride.common.events.Envelopes;
+import com.openride.common.events.OutboxWriter;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -15,10 +18,12 @@ public class PaymentFsmService {
 
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
+  private final OutboxWriter outbox;
 
-  public PaymentFsmService(JdbcTemplate jdbc, TransactionTemplate tx) {
+  public PaymentFsmService(JdbcTemplate jdbc, TransactionTemplate tx, OutboxWriter outbox) {
     this.jdbc = jdbc;
     this.tx = tx;
+    this.outbox = outbox;
   }
 
   public void transit(UUID paymentId, PaymentStatus target, String actor, String key) {
@@ -42,6 +47,18 @@ public class PaymentFsmService {
     jdbc.update("INSERT INTO payment_transitions (id, payment_id, from_status, to_status, actor, idempotency_key) "
             + "VALUES (?, ?, ?, ?, ?, ?)",
         UUID.randomUUID(), paymentId, from.name(), target.name(), actor, key);
+    // Guide 090: payment lifecycle is a first-class fact stream (A-898).
+    outbox.insert(Envelopes.create("payment." + target.name().toLowerCase(),
+        "payment_" + paymentId, Map.of(
+            "payment_id", paymentId.toString(),
+            "from", from.name(), "to", target.name(),
+            "amount_minor", amountOf(paymentId))), paymentId.toString());
+  }
+
+  private long amountOf(UUID paymentId) {
+    Long a = jdbc.queryForObject(
+        "SELECT amount_minor FROM payments WHERE id = ?", Long.class, paymentId);
+    return a == null ? 0L : a;
   }
 
 }

@@ -20,4 +20,9 @@ public class TopicTopology {
   public NewTopic driverEvents(@Value("${events.partitions:6}") int partitions) {
     return new NewTopic("driver.events", partitions, (short) 1);
   }
+
+  @Bean
+  public NewTopic paymentEvents(@Value("${events.partitions:6}") int partitions) {
+    return new NewTopic("payment.events", partitions, (short) 1);
+  }
 }

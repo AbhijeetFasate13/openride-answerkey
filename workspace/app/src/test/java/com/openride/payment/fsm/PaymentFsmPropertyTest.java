@@ -38,7 +38,8 @@ class PaymentFsmPropertyTest {
     JDBC = new JdbcTemplate(ds);
     TransactionTemplate tx = new TransactionTemplate(
         new DataSourceTransactionManager((DataSource) ds));
-    FSM = new PaymentFsmService(JDBC, tx);
+    OutboxWriterStub stub = new OutboxWriterStub();
+    FSM = new PaymentFsmService(JDBC, tx, stub);
     seedAccounts();
   }
 
@@ -118,4 +119,13 @@ class PaymentFsmPropertyTest {
 
   @AfterAll
   static void down() { PG.stop(); }
+  /** Captures outbox envelopes without a database roundtrip. */
+  static class OutboxWriterStub extends com.openride.common.events.OutboxWriter {
+    final java.util.List<com.openride.common.events.EventEnvelope> seen =
+        new java.util.ArrayList<>();
+    OutboxWriterStub() { super(new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource())); }
+    @Override public void insert(com.openride.common.events.EventEnvelope envelope, String aggregateKey) {
+      seen.add(envelope);
+    }
+  }
 }

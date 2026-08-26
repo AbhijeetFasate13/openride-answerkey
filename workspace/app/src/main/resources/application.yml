@@ -78,6 +78,7 @@ spring.kafka:
 events:
   partitions: 6
   notification-group: notification
+  analytics-group: analytics
   send-timeout-ms: 5000
   lag-refresh-ms: 10000
 
@@ -134,3 +135,11 @@ resilience:
     hard-cap: 64               # >hard ⇒ shed P1 too
     absolute-cap: 80           # >abs  ⇒ shed even P0 (zero capacity left)
     retry-after-s: 2
+
+# Guide 090 — analytics pipeline (ADR-030..032)
+analytics:
+  enabled: false                # tests + dev compose opt in
+  clickhouse:
+    url: jdbc:clickhouse://127.0.0.1:8123/analytics
+    user: default
+    password: ""

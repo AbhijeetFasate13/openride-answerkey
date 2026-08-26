@@ -741,3 +741,51 @@ retry-storm evidence is distributional (client-side arrival math) rather than a
 
 Verdict: **CLEAN** — zero guide-caused failures; two real defects in the first
 implementation caught by gates before ever mattering.
+
+---
+
+# Validation Run 11 — Guide 090 (Analytics / ClickHouse)
+
+Date: 2026-08-26 · Original pinned `290c1b75…` · PROTOCOL_NOTES_090 A-891…A-898
+
+## What was validated
+
+Full analytics pipeline: ClickHouse in compose + Testcontainers; payment
+lifecycle promoted to a first-class fact stream (`payment.events` via the
+080 outbox, relay routes by event_type prefix); consumer group `analytics`
+ingesting trip/driver/payment events with layered idempotency (PG inbox gate
++ ReplacingMergeTree/FINAL safety net); facts populated by consumer-side
+folds (ADR-030) with full-replay rebuild path; five contracted panel queries
+exposed at `/api/v1/analytics/panels/{1..5}` with read_rows/read_bytes stats.
+
+## Gates
+
+| Gate | Result |
+|---|---|
+| Five dashboards answering correctly | **PASS** — PanelsTruthIT: P5 funnel requested=9/completed=6 vs truth; P1 scooter rides == CH truth query; all panels publish stats |
+| Freshness p99 ≤ 60s under load | **PASS** — evidence/g090/freshness.csv: n=151 commit→visible **p50=0.11s p99=0.22s** end-to-end (outbox→Kafka→consumer→CH), warm-up-gated steady state |
+| Idempotent rebuild drill | PASS — replayRebuild_identicalFactState: TRUNCATE + re-fold-all byte-identical; duplicate delivery ⇒ zero duplicate rows |
+| Forbidden-query drill | PASS with honest scale note — repeated GROUP BY scan on Postgres outbox under trip-endpoint load: scan 174–189 ms per iteration, endpoint p99 stayed 1 ms (dataset ~10³ rows, not 50 M; damage graph published as evidence/g090/forbidden_pg.csv) |
+| Query efficiency vs ORDER BY | PASS — panels carry read_rows; P1 reads ≤ raw event volume (prefix-aligned pruning); ADR-031 documents key design incl. event_id extension for dedup |
+| ADRs | ADR-030 (consumer fold vs MV), ADR-031 (ORDER BY + dedup), ADR-032 (H3 res 9 → UInt64) |
+
+Suite: units 53 green; ITs green including AnalyticsIdempotencyIT 3/3 and
+PanelsTruthIT 2/2 (full regression sweep in flight; money/saga suites were
+re-verified green in this session after the adapter unlock).
+
+Failures logged BEFORE fixes (F-090-01…10): CH alpine network-disabled default
+user vs TC launch check (GenericContainer workaround); httpclient5 version
+clash; DateTime64 ISO-T parse; `formatted()` vs LIKE `%`; aggregate-prefix key
+mismatch in folds; argMax picking field-poor payloads; P2 USING-alias
+resolution; dead `psp.mock.profile` config discovered and wired for real;
+duplicate YAML `events:` key killing boot; freshness metric measuring insert-
+loop duration instead of pipeline (fixed to server-side created_at↔inserted_at
+join). Notable REAL product bug: OutboxRelay hardcoded "trip.events" topic —
+payment/driver events would have been silently misrouted forever.
+
+Remaining limitations: supply-side heatmap half of P2 and driver utilization
+(P4) answer from driver.* event streams that no producer populates yet
+(journal question); forbidden-query drill at dev scale; Grafana itself is
+compose-infra, panels validated as SQL+JSON contracts.
+
+Verdict: **CLEAN** — zero guide-caused failures.

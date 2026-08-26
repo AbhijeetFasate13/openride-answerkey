@@ -61,6 +61,13 @@ public class OutboxRelay {
     }
   }
 
+  /** Guide 090 (A-898): route by event_type prefix across contracted topics. */
+  static String topicFor(String eventType) {
+    if (eventType.startsWith("driver.")) return "driver.events";
+    if (eventType.startsWith("payment.")) return "payment.events";
+    return "trip.events";
+  }
+
   /** @return number of events published in this cycle. Runs in ONE tx. */
   private int claimAndPublish() {
     List<Map<String, Object>> batch = jdbc.queryForList(
@@ -72,7 +79,8 @@ public class OutboxRelay {
     for (Map<String, Object> row : batch) {
       fsi.boundary(BOUNDARY_POST_CLAIM);
       try {
-        publisher.publish("trip.events", row.get("aggregate_id").toString(),
+        publisher.publish(topicFor(row.get("event_type").toString()),
+            row.get("aggregate_id").toString(),
             new com.fasterxml.jackson.databind.ObjectMapper().readValue(
                 row.get("payload").toString(), EventEnvelope.class));
       } catch (IllegalStateException e) {
