@@ -143,3 +143,9 @@ analytics:
     url: jdbc:clickhouse://127.0.0.1:8123/analytics
     user: default
     password: ""
+
+# Guide 100 — observability (OTel tracing opt-in)
+tracing:
+  enabled: false
+  otlp-endpoint: http://127.0.0.1:4317
+  baseline-fraction: 0.10

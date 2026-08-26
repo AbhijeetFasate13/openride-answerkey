@@ -1,0 +1,28 @@
+# Tail-sampling policy (guide 100 contract): keep ALL errors + slow + 10% baseline
+receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: 0.0.0.0:4317}
+processors:
+  tail_sampling:
+    decision_wait: 5s
+    policies:
+      - name: errors-policy
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: slow-policy
+        type: latency
+        latency: {threshold_ms: 2000}
+      - name: baseline-10pct
+        type: probabilistic
+        probabilistic: {sampling_percentage: 10}
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls: {insecure: true}
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [tail_sampling]
+      exporters: [otlp/jaeger]

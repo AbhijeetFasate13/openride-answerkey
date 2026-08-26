@@ -54,6 +54,11 @@ public class AnalyticsConsumer {
       groupId = "${events.analytics-group:analytics}",
       containerFactory = "manualAckContainerFactory")
   public void onEvent(ConsumerRecord<String, String> record, Acknowledgment ack) {
+    io.opentelemetry.api.trace.Span consumeSpan = com.openride.observability.KafkaTrace
+        .startConsume(com.openride.observability.KafkaTrace.extract(record.headers()),
+            record);
+    io.opentelemetry.context.Scope consumeScope =
+        com.openride.observability.KafkaTrace.makeCurrent(consumeSpan);
     try {
       EventEnvelope env = MAPPER.readValue(record.value(), EventEnvelope.class);
       JsonNode payload = MAPPER.readTree(record.value()).get("payload");
@@ -66,6 +71,8 @@ public class AnalyticsConsumer {
         return n > 0;
       }));
       if (!firstDelivery) {
+        com.openride.observability.KafkaTrace.end(consumeSpan, null);
+        consumeScope.close();
         ack.acknowledge();                           // duplicate: zero rows
         return;
       }
@@ -87,8 +94,12 @@ public class AnalyticsConsumer {
       } else if (env.eventType().startsWith("payment.")) {
         ch.foldPayment(env.aggregateId());
       }
+      com.openride.observability.KafkaTrace.end(consumeSpan, null);
+      consumeScope.close();
       ack.acknowledge();
     } catch (Exception e) {
+      com.openride.observability.KafkaTrace.end(consumeSpan, e);
+      try { consumeScope.close(); } catch (Exception ignored) { }
       // malformed/transient: log + ack poison pills (F-060-08b lesson)
       log.warn("[analytics] record dropped (partition={} offset={}): {}",
           record.partition(), record.offset(), e.toString());

@@ -1,0 +1,53 @@
+# Guide 100 — symptom-only burn-rate alerts (SRE workbook windows).
+# CAUSE-based alerts (cpu, memory, disk, gc) are BANNED from this file —
+# they live on dashboards. Guarded by SloAlertRulesTest.
+groups:
+  - name: slo-fast-burn
+    rules:
+      - alert: ApiAvailabilityFastBurn
+        expr: |
+          (
+            sum(rate(http_server_requests_seconds_count{status=~"5.."}[1h]))
+            / sum(rate(http_server_requests_seconds_count[1h]))
+          ) > (14.4 * 0.001)
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "API availability fast burn (>14.4x budget over 1h)"
+      - alert: ApiLatencyFastBurn
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_requests_seconds_bucket[1h]))) > 0.300
+          and (
+            sum(rate(http_server_requests_seconds_count{status=~"5.."}[1h]))
+            / sum(rate(http_server_requests_seconds_count[1h]))
+          ) > (14.4 * 0.001)
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "API latency p99 fast burn"
+  - name: slo-slow-burn
+    rules:
+      - alert: ApiAvailabilitySlowBurn
+        expr: |
+          (
+            sum(rate(http_server_requests_seconds_count{status=~"5.."}[6h]))
+            / sum(rate(http_server_requests_seconds_count[6h]))
+          ) > (6 * 0.001)
+        for: 15m
+        labels: {severity: page}
+        annotations:
+          summary: "API availability slow burn (6x over 6h)"
+      - alert: PaymentSuccessSlowBurn
+        expr: |
+          (1 - openride_payment_success_ratio) > (6 * 0.005)
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Payment success slow burn (target 99.5%)"
+      - alert: AnalyticsFreshnessSlowBurn
+        expr: openride_analytics_freshness_p99_s > 60
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Analytics freshness p99 above 60s SLO"

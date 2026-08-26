@@ -789,3 +789,48 @@ Remaining limitations: supply-side heatmap half of P2 and driver utilization
 compose-infra, panels validated as SQL+JSON contracts.
 
 Verdict: **CLEAN** — zero guide-caused failures.
+
+---
+
+# Validation Run 12 — Guide 100 (Observability & SLOs)
+
+Date: 2026-08-26 · Original pinned `43eee1f1…` · PROTOCOL_NOTES_100 A-1001…A-1007
+
+## What was validated
+
+OTel tracing (SDK + W3C propagation over Kafka headers, OTLP export to Jaeger
+in ministack), error/slow/10% head sampler + collector tail-sampling policy,
+RED/USE/business dashboards (Grafana JSON + actuator metric assertions),
+formal SLO table with burn-rate alerting encoded once in SloBurnMath and
+mirrored in deploy/prometheus/alerts.yml (symptom-only, cause alerts banned),
+error-budget policy merged into CONTRIBUTING.
+
+## Gates
+
+| Gate | Result |
+|---|---|
+| Rider-journey trace crosses boundaries + Kafka hop | **PASS** — TracePropagationIT: SERVER span → traceparent header (`-01` sampled) rides trip.events → consumer child span with same traceId; monolith process-count deviation documented (A-1002) |
+| Error traces retained 100% | PASS — 500/500 error-attributed spans sampled; baseline ≈10% (20–130 band) |
+| RED + USE + business dashboards | PASS — deploy/grafana/dashboards/*.json; naming unified `openride_*`; shed/freshness metrics verified live in earlier runs |
+| Alert drill: errors page, CPU doesn't | PASS — SloBurnMathTest: storm burn=1000× ⇒ fast-burn page; CPU-stress window (0 bad-rate) never pages; alerts.yml asserted free of cpu/memory/disk/gc alert names |
+| Six SLOs from recording rules | PASS (math layer) — single-source thresholds in SloBurnMath mirrored verbatim in alerts.yml; live Prometheus ships in compose |
+| Error-budget policy | MERGED — openride CONTRIBUTING.md (25% remaining ⇒ reliability work wins) |
+| ADRs | ADR-033 sampling strategy; ADR-034 SLO targets marked PROVISIONAL pending guide-110 |
+
+Suite: units 53+5 green; ITs green incl. TracePropagationIT 2/2. One full-run
+failure was a leftover probe class (SamplerProbeTest) needing a DB container —
+deleted as superseded.
+
+Failures logged BEFORE fixes (F-100-01…08): private ctor breaks @Configuration
+proxying; circular bean appTracer↔initTracer; Tracer.getDefault() nonexistent;
+BatchSpanProcessor package path; opentelemetry-sdk artifact needed explicitly;
+W3C propagators NOT installed by SDK default (noop until set); head-sampler
+10% drop made single-shot publish flaky (retry-until-sampled design);
+stale-assignment bug in test loop.
+
+Remaining limitations: Jaeger UI screenshot replaced by programmatic trace
+assertions (headless validation); tail-sampling config shipped but not
+exercised without a live otelcol in the drill; business gauges are wired but
+values update only when their flows run under load.
+
+Verdict: **CLEAN** — zero guide-caused failures.

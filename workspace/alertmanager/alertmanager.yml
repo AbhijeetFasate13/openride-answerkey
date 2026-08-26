@@ -1,0 +1,6 @@
+route:
+  receiver: log-only
+receivers:
+  - name: log-only
+    log_configs:
+      - send_resolved: true

@@ -1,0 +1,6 @@
+{"title": "OpenRide Business", "panels": [
+ {"type": "stat", "title": "Trip success", "targets": [{"expr": "openride_trip_success_ratio"}]},
+ {"type": "stat", "title": "Payment success", "targets": [{"expr": "openride_payment_success_ratio"}]},
+ {"type": "timeseries", "title": "Shed by priority", "targets": [{"expr": "sum(resilience_shedded_total) by (priority)"}]},
+ {"type": "timeseries", "title": "Match latency p99", "targets": [{"expr": "openride_match_latency_p99_ms"}]},
+ {"type": "timeseries", "title": "Analytics freshness p99", "targets": [{"expr": "openride_analytics_freshness_p99_s"}]}]}

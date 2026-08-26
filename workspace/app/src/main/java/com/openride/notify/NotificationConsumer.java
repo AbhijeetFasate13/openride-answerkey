@@ -55,6 +55,11 @@ public class NotificationConsumer {
       groupId = "${events.notification-group:notification}",
       containerFactory = "manualAckContainerFactory")
   public void onTripEvent(ConsumerRecord<String, String> record, Acknowledgment ack) {
+    io.opentelemetry.api.trace.Span consumeSpan = com.openride.observability.KafkaTrace
+        .startConsume(com.openride.observability.KafkaTrace.extract(record.headers()),
+            record);
+    io.opentelemetry.context.Scope consumeScope =
+        com.openride.observability.KafkaTrace.makeCurrent(consumeSpan);
     try {
       JsonNode node = MAPPER.readTree(record.value());
       String eventType = node.get("event_type").asText();
@@ -96,8 +101,12 @@ public class NotificationConsumer {
       registry.counter("kafka.notifications.malformed").increment();
       log.warn("[notify] unparseable record dropped (partition={} offset={}): {}",
           record.partition(), record.offset(), e.toString());
+      com.openride.observability.KafkaTrace.end(consumeSpan, null);
+      consumeScope.close();
       ack.acknowledge();
     } catch (Exception e) {
+      com.openride.observability.KafkaTrace.end(consumeSpan, e);
+      try { consumeScope.close(); } catch (Exception ignored) { }
       // transient failure: do NOT commit; the record will be redelivered
       log.warn("[notify] handling failed partition={} offset={}: {}",
           record.partition(), record.offset(), e.toString());
